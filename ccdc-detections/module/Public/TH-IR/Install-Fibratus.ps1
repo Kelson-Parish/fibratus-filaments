@@ -17,7 +17,7 @@ function Install-Fibratus {
            `fibratus rules validate`. If validation fails, the CCDC rules are removed again so the
            service still starts with the stock rules, and the step is reported as failed.
         3. Copies the ccdc_hunt filament into <Fibratus>\Filaments, and its evidence/response
-           helper and self-test into C:\ProgramData\ccdc-fibratus.
+           helper into C:\ProgramData\ccdc-fibratus.
         4. Removes the 'Fibratus Event Stream' scheduled task left by the old installer, sets the
            Fibratus service to start automatically, and restarts it so the rules are live.
 
@@ -38,7 +38,7 @@ function Install-Fibratus {
 
     Invoke-HardeningOperation -OperationName 'Install Fibratus' -ProgressMessage 'Installing the latest Fibratus with the CCDC rules and ccdc_hunt filament' -ScriptBlock {
         $dataDir = Join-Path $script:DataPath 'Fibratus'
-        foreach ($f in 'ccdc_hunt.py', 'ccdc_hunt_respond.ps1', 'test_ccdc_hunt.ps1') {
+        foreach ($f in 'ccdc_hunt.py', 'ccdc_hunt_respond.ps1') {
             if (-not (Test-Path -LiteralPath (Join-Path $dataDir $f) -PathType Leaf)) {
                 throw "Module data file missing: $(Join-Path $dataDir $f)"
             }
@@ -99,12 +99,12 @@ function Install-Fibratus {
             Write-Status -Level Success "Removed the old 'Fibratus Event Stream' scheduled task"
         }
 
-        # ---------------- 3. Filament, helper, self-test ----------------
+        # ---------------- 3. Filament and its helper ----------------
         $filamentDir = Join-Path $root 'Filaments'
         $toolsDir = Join-Path $env:ProgramData 'ccdc-fibratus'   # ccdc_hunt.py expects the helper here
         New-Item -ItemType Directory -Path $filamentDir, $toolsDir -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $dataDir 'ccdc_hunt.py') -Destination $filamentDir -Force
-        Copy-Item -LiteralPath (Join-Path $dataDir 'ccdc_hunt_respond.ps1'), (Join-Path $dataDir 'test_ccdc_hunt.ps1') -Destination $toolsDir -Force
+        Copy-Item -LiteralPath (Join-Path $dataDir 'ccdc_hunt_respond.ps1') -Destination $toolsDir -Force
         Write-Status -Level Success "Installed the ccdc_hunt filament to $filamentDir and its helper to $toolsDir"
 
         # ---------------- 4. Rules ----------------

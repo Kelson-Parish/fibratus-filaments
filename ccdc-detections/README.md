@@ -20,7 +20,7 @@ The plan is to add these to BYU-CCDC's `WindowsHardening` module (public-ccdc-re
 | Cmdlet | What it does |
 |---|---|
 | `Install-Fibratus [-SkipRules]` | Installs or upgrades to the latest full Fibratus MSI (SHA256 + signature checked), installs the 59 rules + macros (validated; rolled back if they fail), the filament and its helper, removes the old event-stream task, and leaves the service (rules) running. Alerts go to the Application event log. |
-| `Start-FibratusHunt [-Respond] [-SelfTest] [-TargetIP ip]` | Pauses the service, runs the filament in the window until you press Q, then turns the service back on. `-Respond` enforces suspend/kill/quarantine; `-SelfTest` opens the test window. |
+| `Start-FibratusHunt [-Respond]` | Pauses the service, runs the filament in the window until you press Q, then turns the service back on. `-Respond` enforces suspend/kill/quarantine. |
 | `Get-FibratusCase [-Latest] [-Name text]` | Lists evidence folders newest first, or prints one case's summary and kill results. |
 
 To try it on a test VM (Administrator PowerShell; this replaces the installed WindowsHardening module until you run the official `loader.ps1` again):
@@ -28,8 +28,14 @@ To try it on a test VM (Administrator PowerShell; this replaces the installed Wi
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
 Install-Fibratus
-Start-FibratusHunt -Respond -SelfTest
+Start-FibratusHunt -Respond
 Get-FibratusCase -Latest
+```
+
+The module does not include the self-test. To check the filament on a test VM while `Start-FibratusHunt -Respond` is running, run this in a second Administrator window; it starts a throwaway process that should be killed:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/ccdc-detections/filaments/test_ccdc_hunt.ps1))) -Test respond
 ```
 
 `load-test-module.ps1 -OutPath <public-ccdc-resources>\windows` writes the patched module folder instead of installing it, ready for the PR.

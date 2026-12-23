@@ -8,8 +8,8 @@
     3. Applies the PR changes to the module:
          - removes the old Dev/Install-Fibratus.ps1
          - adds Public/TH-IR/Install-Fibratus.ps1, Start-FibratusHunt.ps1, Get-FibratusCase.ps1
-         - adds Data/Fibratus/ (ccdc_hunt.py, ccdc_hunt_respond.ps1, test_ccdc_hunt.ps1,
-           Rules/*.yml, Macros/ccdc_macros.yml)
+         - adds Data/Fibratus/ (ccdc_hunt.py, ccdc_hunt_respond.ps1, Rules/*.yml,
+           Macros/ccdc_macros.yml)
          - exports the new cmdlets in WindowsHardening.psd1
     4. Replaces the installed WindowsHardening module with the result and imports it.
        Run the normal BYU-CCDC loader.ps1 again to go back to the official module.
@@ -85,7 +85,7 @@ param(
 
         $data = Join-Path $module 'Data\Fibratus'
         New-Item -ItemType Directory -Path (Join-Path $data 'Rules'), (Join-Path $data 'Macros') -Force | Out-Null
-        foreach ($f in 'ccdc_hunt.py', 'ccdc_hunt_respond.ps1', 'test_ccdc_hunt.ps1') { Copy-Item -LiteralPath (Find-RepoFile $f) -Destination $data -Force }
+        foreach ($f in 'ccdc_hunt.py', 'ccdc_hunt_respond.ps1') { Copy-Item -LiteralPath (Find-RepoFile $f) -Destination $data -Force }
         $rules | Copy-Item -Destination (Join-Path $data 'Rules') -Force
         Copy-Item -LiteralPath $macroFile -Destination (Join-Path $data 'Macros') -Force
 
@@ -117,7 +117,7 @@ param(
         Get-ChildItem -LiteralPath $installed -Recurse -File | Unblock-File
         Import-Module (Join-Path $installed 'WindowsHardening.psd1') -Force -Global
         Write-Host "Loaded WindowsHardening $((Get-Module WindowsHardening).Version) with the Fibratus test changes." -ForegroundColor Green
-        Write-Host 'Try: Install-Fibratus, then Start-FibratusHunt -Respond -SelfTest, then Get-FibratusCase' -ForegroundColor Green
+        Write-Host 'Try: Install-Fibratus, then Start-FibratusHunt -Respond, then Get-FibratusCase' -ForegroundColor Green
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }

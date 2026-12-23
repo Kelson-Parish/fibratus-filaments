@@ -23,31 +23,20 @@ function Start-FibratusHunt {
     .PARAMETER Respond
         Enforce mode: suspend, kill and quarantine as configured, instead of only recording
         evidence. Run a dry-run hunt on a normal box first.
-    .PARAMETER SelfTest
-        Also open a second window that generates harmless activity for every detector. With
-        -Respond it runs only the response test: a throwaway process that should be killed.
-    .PARAMETER TargetIP
-        For -SelfTest: another machine to send the beacon and upload tests to. Traffic to this
-        box's own address is usually not seen.
     .EXAMPLE
         Start-FibratusHunt
     .EXAMPLE
         Start-FibratusHunt -Respond
-    .EXAMPLE
-        Start-FibratusHunt -Respond -SelfTest
     #>
     [CmdletBinding()]
     param(
-        [switch]$Respond,
-        [switch]$SelfTest,
-        [string]$TargetIP
+        [switch]$Respond
     )
 
     Invoke-HardeningOperation -OperationName 'Fibratus hunt' -ScriptBlock {
         $svc = Get-CimInstance Win32_Service -Filter "Name='fibratus'"
         if (-not $svc -or $svc.PathName -notmatch '^"?([^"]*fibratus\.exe)') { throw 'Fibratus is not installed. Run Install-Fibratus first.' }
         $exe = $Matches[1]
-        $testScript = Join-Path $env:ProgramData 'ccdc-fibratus\test_ccdc_hunt.ps1'
         if (-not (Test-Path -LiteralPath (Join-Path (Split-Path (Split-Path $exe -Parent) -Parent) 'Filaments\ccdc_hunt.py'))) {
             throw 'The ccdc_hunt filament is not installed. Run Install-Fibratus first.'
         }
@@ -65,15 +54,6 @@ function Start-FibratusHunt {
             Write-Status 'Dry-run mode: evidence is recorded, nothing is suspended or killed (add -Respond to enforce).'
         }
         Write-Status 'Evidence: C:\ccdc\ccdc_hunt\cases (Get-FibratusCase)   Action log: C:\ccdc\ccdc_hunt\actions.jsonl'
-
-        if ($SelfTest) {
-            $testArgs = if ($Respond) { ' -Test respond' } else { '' }
-            if ($TargetIP) { $testArgs += " -TargetIP '$($TargetIP.Replace("'", "''"))'" }
-            # give the filament ~20 s to start before generating activity
-            $command = "Start-Sleep 20; & '$testScript'$testArgs; Write-Host ''; Read-Host 'Tests finished. Press Enter to close this window'"
-            Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command) | Out-Null
-            Write-Status 'Opened a second window; the self-test starts in 20 seconds.'
-        }
 
         $ctrlCWasInput = $false
         try { $ctrlCWasInput = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $true } catch { }
