@@ -1,0 +1,53 @@
+name: CCDC - Scheduled task created with suspicious action
+id: 9eec723a-84e9-48d6-a216-a6676b3fe8da
+version: 1.0.0
+description: |
+  Detects schtasks.exe /create or /change whose action runs an interpreter,
+  LOLBin, URL or a binary in a writable path, runs as SYSTEM, or targets a
+  remote host (/s), plus PowerShell / COM / at.exe task creation.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1053
+  technique.name: Scheduled Task/Job
+  technique.ref: https://attack.mitre.org/techniques/T1053/
+  subtechnique.id: T1053.005
+  subtechnique.name: Scheduled Task
+  subtechnique.ref: https://attack.mitre.org/techniques/T1053/005/
+tags:
+  - ccdc
+  - scheduled-task-persistence
+notes: |
+  CCDC behavior 19. Tasks created through the COM API from a C2 implant don't
+  spawn schtasks.exe; the sequence rule catches those when they fire.
+
+condition: >
+  spawn_process and
+  (
+    (
+      ps.name ~= 'schtasks.exe' and
+      ps.cmdline imatches ('*/create*', '*/change*') and
+      ps.cmdline imatches
+            (
+              '*powershell*', '*pwsh*', '*cmd*/c*', '*cmd.exe*', '*mshta*', '*rundll32*',
+              '*regsvr32*', '*wscript*', '*cscript*', '*certutil*', '*bitsadmin*',
+              '*\\Users\\*', '*\\AppData\\*', '*\\Temp\\*', '*\\ProgramData\\*',
+              '*\\Windows\\Tasks\\*', '*\\PerfLogs\\*', '*http*', '*/ru*system*', '* /s *'
+            )
+    ) or
+    ps.cmdline imatches
+            (
+              '*Register-ScheduledTask*',
+              '*New-ScheduledTaskAction*',
+              '*Schedule.Service*',
+              '*PS_ScheduledTask*'
+            ) or
+    ps.name ~= 'at.exe'
+  )
+
+output: >
+  Scheduled task created/changed: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,43 @@
+name: CCDC - LSASS memory access by untrusted, script or writable-path process
+id: db2e87b1-4147-44ad-bc14-d91e74619506
+version: 1.0.0
+description: |
+  Detects a handle to LSASS opened with memory-read or full access by a
+  process that is unsigned/untrusted, runs from a user-writable path, or is a
+  script host / proxy LOLBin. Complements the stock allowlist-based LSASS
+  access rule by focusing on high-risk openers.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1003
+  technique.name: OS Credential Dumping
+  technique.ref: https://attack.mitre.org/techniques/T1003/
+  subtechnique.id: T1003.001
+  subtechnique.name: LSASS Memory
+  subtechnique.ref: https://attack.mitre.org/techniques/T1003/001/
+tags:
+  - ccdc
+  - credential-access
+notes: |
+  CCDC behavior 22. Strong `action: kill` candidate. If the competition
+  runs a third-party agent that is unsigned and reads LSASS, exclude it by
+  path first.
+
+condition: >
+  open_process and
+  evt.arg[exe] imatches '?:\\Windows\\System32\\lsass.exe' and
+  ps.access.mask.names in ('ALL_ACCESS', 'VM_READ', 'DUP_HANDLE', 'CREATE_PROCESS') and
+  (
+    ps.signature.exists = false or
+    ps.signature.trusted = false or
+    ps.exe imatches ccdc_writable_paths or
+    ps.name iin ccdc_script_hosts or
+    ps.name iin ('rundll32.exe', 'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'taskmgr.exe', 'procdump.exe', 'procdump64.exe')
+  )
+
+output: >
+  %ps.exe (pid %ps.pid, user %ps.username) opened LSASS with %ps.access.mask.names
+severity: critical
+
+min-engine-version: 3.0.0

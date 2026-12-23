@@ -1,0 +1,53 @@
+name: CCDC - WMI event subscription persistence
+id: 2041bbc3-2e19-47d6-b9e1-1236f79d4c9a
+version: 1.0.0
+description: |
+  Detects creation or firing of permanent WMI event subscriptions: command
+  lines that create __EventFilter / CommandLineEventConsumer /
+  ActiveScriptEventConsumer / __FilterToConsumerBinding objects, MOF
+  compilation, and the ActiveScript consumer host (scrcons.exe) starting or
+  spawning children.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1546
+  technique.name: Event Triggered Execution
+  technique.ref: https://attack.mitre.org/techniques/T1546/
+  subtechnique.id: T1546.003
+  subtechnique.name: Windows Management Instrumentation Event Subscription
+  subtechnique.ref: https://attack.mitre.org/techniques/T1546/003/
+tags:
+  - ccdc
+  - wmi
+notes: |
+  CCDC behavior 10. Fibratus has no WMI-Activity provider, so subscriptions
+  created purely over remote DCOM/WinRM without a local command line are only
+  seen when they fire (WmiPrvSE / scrcons child). Some software installers run
+  mofcomp.exe; check the parent.
+
+condition: >
+  spawn_process and
+  (
+    ps.name ~= 'scrcons.exe' or
+    ps.parent.name ~= 'scrcons.exe' or
+    ps.name ~= 'mofcomp.exe' or
+    ps.cmdline imatches
+            (
+              '*__EventFilter*',
+              '*CommandLineEventConsumer*',
+              '*ActiveScriptEventConsumer*',
+              '*__FilterToConsumerBinding*',
+              '*__EventConsumer*',
+              '*Register-WmiEvent*',
+              '*Register-CimIndicationEvent*',
+              '*root\\subscription*',
+              '*root/subscription*'
+            )
+  )
+
+output: >
+  WMI subscription activity: %ps.exe %ps.cmdline (parent %ps.parent.exe)
+severity: high
+
+min-engine-version: 3.0.0

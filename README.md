@@ -194,3 +194,15 @@ Use a clean member server and a domain controller.
 - [ ] After Ctrl+C, `Get-Service fibratus` says `Running`
 - [ ] `ir_sysmon.ps1 test` shows the same activity as a recon burst, with no `NOT READ` warnings
 - [ ] `ir_sysmon.ps1 test2 -Export` saves the logs, and `-LogFolder` can read them
+
+## CCDC detection rules and the ccdc_hunt filament
+
+[`ccdc-detections/`](ccdc-detections/README.md) has 59 Fibratus detection rules for the service, plus the
+`ccdc_hunt` filament and a script that tests it. To install them, run this from an Administrator PowerShell:
+
+```powershell
+# installs ccdc_hunt, then runs it alongside the self-test (the service is off until you press Ctrl+C)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
+```
+
+Add `-WithRules` to also install the rules. See [ccdc-detections/README.md](ccdc-detections/README.md).

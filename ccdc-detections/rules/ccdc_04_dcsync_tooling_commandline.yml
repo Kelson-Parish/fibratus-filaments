@@ -1,0 +1,48 @@
+name: CCDC - DCSync tooling or replication-rights grant
+id: 4f66de87-f178-4099-b422-5fd3c26e4d63
+version: 1.0.0
+description: |
+  Detects command lines that perform DCSync (Mimikatz lsadump::dcsync,
+  Impacket secretsdump -just-dc, DSInternals Get-ADReplAccount) or that grant
+  an account the directory replication rights DCSync needs.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1003
+  technique.name: OS Credential Dumping
+  technique.ref: https://attack.mitre.org/techniques/T1003/
+  subtechnique.id: T1003.006
+  subtechnique.name: DCSync
+  subtechnique.ref: https://attack.mitre.org/techniques/T1003/006/
+tags:
+  - ccdc
+  - dcsync
+notes: |
+  CCDC behavior 4. PARTIAL. The replication itself is a DRSUAPI RPC call that
+  Fibratus cannot see. Authoritative detection is DC Security event 4662 with
+  property GUID 1131f6aa-9c07-11d1-f79f-00c04fc2dcd2 / 1131f6ad-... from a
+  non-DC account. This rule only catches the tooling when it runs on a Windows
+  host you monitor (not secretsdump from a Kali box).
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*lsadump::dcsync*',
+              '*secretsdump*',
+              '*-just-dc*',
+              '*Invoke-DCSync*',
+              '*DCSync*',
+              '*Get-ADReplAccount*',
+              '*Replicating Directory Changes*',
+              '*1131f6aa-9c07-11d1-f79f-00c04fc2dcd2*',
+              '*1131f6ad-9c07-11d1-f79f-00c04fc2dcd2*',
+              '*89e95b76-444d-4c62-991a-0facbeda640c*'
+            )
+
+output: >
+  DCSync-related command executed: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: critical
+
+min-engine-version: 3.0.0

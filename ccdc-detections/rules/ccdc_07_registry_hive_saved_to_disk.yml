@@ -1,0 +1,49 @@
+name: CCDC - Registry hive saved to disk
+id: 8dab61e5-ec3d-47d4-b56c-d00ff27c0fb9
+version: 1.0.0
+description: |
+  Detects a file being created by the registry save API (RegSaveKey /
+  NtSaveKey) outside the Windows registry backup folder. Catches "reg save",
+  in-process hive dumping, and remote hive dumping via the Remote Registry
+  service (Impacket secretsdump), which the stock hive-dump rule excludes
+  because it runs inside svchost.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1003
+  technique.name: OS Credential Dumping
+  technique.ref: https://attack.mitre.org/techniques/T1003/
+  subtechnique.id: T1003.002
+  subtechnique.name: Security Account Manager
+  subtechnique.ref: https://attack.mitre.org/techniques/T1003/002/
+tags:
+  - ccdc
+  - ntds-hive-theft
+notes: |
+  CCDC behavior 7 (also 22). Needs call stack enrichment (on by default). Third
+  party backup agents that save hives must be excluded by path.
+
+condition: >
+  create_file and
+  thread.callstack.symbols imatches
+            (
+              '*!RegSaveKey*',
+              '*!NtSaveKey*',
+              '*!ZwSaveKey*'
+            ) and
+  file.path not imatches
+            (
+              '?:\\Windows\\System32\\config\\RegBack\\*'
+            ) and
+  ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\wbengine.exe',
+              '?:\\Windows\\System32\\VSSVC.exe'
+            )
+
+output: >
+  Registry hive saved to %file.path by %ps.exe (cmdline %ps.cmdline, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

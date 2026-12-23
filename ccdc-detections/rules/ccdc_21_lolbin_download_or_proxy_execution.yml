@@ -1,0 +1,77 @@
+name: CCDC - LOLBin used for download, decode or proxy execution
+id: ea9814b5-df6e-4f67-ac6f-152a82a4af1c
+version: 1.0.0
+description: |
+  Detects built-in Windows utilities used in their well-known abuse modes:
+  certutil download/decode, bitsadmin transfer, mshta/rundll32 script URLs,
+  regsvr32 scriptlets (Squiblydoo), msiexec remote install, msbuild/installutil
+  inline tasks, cmstp INF execution, odbcconf, forfiles/pcalua proxy launch,
+  wmic XSL, esentutl/expand copies from shares, MpCmdRun download, finger,
+  desktopimgdownldr and curl/tar staging into writable paths.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1218
+  technique.name: System Binary Proxy Execution
+  technique.ref: https://attack.mitre.org/techniques/T1218/
+tags:
+  - ccdc
+  - lotl
+notes: |
+  CCDC behavior 21. Command-line matching is easy to dodge with obfuscation
+  (caret insertion, renamed copies). The renamed-utility rule covers copies.
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*certutil*-urlcache*',
+              '*certutil*-verifyctl*',
+              '*certutil*-decode*',
+              '*certutil*-decodehex*',
+              '*certutil*-split*http*',
+              '*bitsadmin*/transfer*',
+              '*bitsadmin*/addfile*',
+              '*mshta*http*',
+              '*mshta*javascript:*',
+              '*mshta*vbscript:*',
+              '*rundll32*javascript:*',
+              '*rundll32*url.dll*OpenURL*',
+              '*rundll32*url.dll*FileProtocolHandler*',
+              '*rundll32*shell32*ShellExec_RunDLL*',
+              '*rundll32*advpack*LaunchINFSection*',
+              '*rundll32*zipfldr*RouteTheCall*',
+              '*regsvr32*/i:http*',
+              '*regsvr32*scrobj.dll*',
+              '*msiexec*/i*http*',
+              '*msiexec*/q*http*',
+              '*msbuild*\\Users\\*',
+              '*msbuild*\\Temp\\*',
+              '*msbuild*\\ProgramData\\*',
+              '*installutil*/U*',
+              '*installutil*/logfile=*',
+              '*cmstp*/s*',
+              '*cmstp*/ni*',
+              '*odbcconf*/a*regsvr*',
+              '*odbcconf*-f*',
+              '*forfiles*/c*',
+              '*pcalua*-a*',
+              '*wmic*format:*http*',
+              '*wmic*/format:*.xsl*',
+              '*esentutl*/y*\\\\*',
+              '*expand*\\\\*\\*.cab*',
+              '*MpCmdRun*-DownloadFile*',
+              '*finger*@*',
+              '*desktopimgdownldr*/lockscreenurl:*',
+              '*curl*-o*\\Users\\Public\\*',
+              '*curl*-o*\\ProgramData\\*',
+              '*curl*-o*\\Windows\\Temp\\*',
+              '*curl*-o*\\AppData\\*'
+            )
+
+output: >
+  LOLBin abuse: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,67 @@
+name: CCDC - Known offensive tool named pipe
+id: ba0274bc-80a8-409b-b4a2-653c221d256b
+version: 1.0.0
+description: |
+  Detects creation of, or connection to, named pipes whose names match default
+  pipes of common offensive frameworks and remote-exec tools: Cobalt Strike
+  (msagent_, MSSE-*-server, postex_, status_), PsExec/PAExec/RemCom/CSExec,
+  Covenant, PoshC2, and the \pipe\ path trick used by PrintSpoofer-style
+  potato exploits.
+labels:
+  tactic.id: TA0011
+  tactic.name: Command and Control
+  tactic.ref: https://attack.mitre.org/tactics/TA0011/
+  technique.id: T1090
+  technique.name: Proxy
+  technique.ref: https://attack.mitre.org/techniques/T1090/
+  subtechnique.id: T1090.001
+  subtechnique.name: Internal Proxy
+  subtechnique.ref: https://attack.mitre.org/techniques/T1090/001/
+tags:
+  - ccdc
+  - named-pipes
+notes: |
+  CCDC behavior 11. PARTIAL: only default pipe names. Any red team that sets
+  a custom pipe name in its C2 profile evades this. VERIFY IN THE LAB that
+  pipe opens arrive as CreateFile with file.type = 'Pipe' and a
+  \Device\NamedPipe\ path on your Fibratus build. PsExec is also an admin
+  tool, so expect hits if your team uses it.
+
+condition: >
+  evt.name = 'CreateFile' and
+  file.type = 'Pipe' and
+  file.path imatches
+            (
+              '*\\msagent_*',
+              '*\\MSSE-*-server',
+              '*\\postex_*',
+              '*\\status_*',
+              '*\\mojo.5688.8052.183894939787088877*',
+              '*\\mojo.5688.8052.35780273329370473*',
+              '*\\DserNamePipe*',
+              '*\\SearchTextHarvester*',
+              '*\\PSEXESVC*',
+              '*\\paexec*',
+              '*\\RemCom_*',
+              '*\\csexecsvc*',
+              '*\\gruntsvc*',
+              '*\\jaccdpqnvbrrxlaf*',
+              '*\\lsadump*',
+              '*\\cachedump*',
+              '*\\isapi_http*',
+              '*\\isapi_dg*',
+              '*\\ahexec*',
+              '*\\sdlrpc*',
+              '*\\winsession*',
+              '*\\lsassw*',
+              '*\\rpchlp_3*',
+              '*\\NamePipe_MoreWindows*',
+              '*\\pcheap_reuse*',
+              '*\\NamedPipe\\*\\pipe\\*'
+            )
+
+output: >
+  %ps.exe (pid %ps.pid) opened suspicious named pipe %file.path
+severity: high
+
+min-engine-version: 3.0.0

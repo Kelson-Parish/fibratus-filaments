@@ -1,0 +1,46 @@
+name: CCDC - Outbound connection from LOLBin or untrusted writable-path binary
+id: 12c82390-9eaf-4d26-8e6a-bd259941f078
+version: 1.0.0
+description: |
+  Detects outbound connections to non-team addresses made by proxy-execution
+  LOLBins (rundll32, regsvr32, mshta, msbuild, ...) or by unsigned/untrusted
+  executables running from user-writable paths. These are the processes that
+  typically host C2 implants.
+labels:
+  tactic.id: TA0011
+  tactic.name: Command and Control
+  tactic.ref: https://attack.mitre.org/tactics/TA0011/
+  technique.id: T1071
+  technique.name: Application Layer Protocol
+  technique.ref: https://attack.mitre.org/techniques/T1071/
+tags:
+  - ccdc
+  - c2-beaconing
+notes: |
+  CCDC behavior 15. PARTIAL: beacon REGULARITY (jitter/interval analysis) cannot
+  be expressed in a rule; the ccdc_hunt filament does that. Edit the
+  ccdc_remote_dip macro with your team subnets or this rule also fires on
+  internal traffic.
+
+condition: >
+  connect_socket and
+  ccdc_remote_dip and
+  (
+    ps.name iin
+            (
+              'rundll32.exe', 'regsvr32.exe', 'mshta.exe', 'msbuild.exe', 'installutil.exe',
+              'regasm.exe', 'regsvcs.exe', 'cmstp.exe', 'odbcconf.exe', 'wmic.exe',
+              'certutil.exe', 'wscript.exe', 'cscript.exe', 'notepad.exe', 'calc.exe',
+              'dllhost.exe', 'werfault.exe', 'searchprotocolhost.exe', 'msiexec.exe'
+            ) or
+    (
+      ps.exe imatches ccdc_writable_paths and
+      (ps.signature.exists = false or ps.signature.trusted = false)
+    )
+  )
+
+output: >
+  %ps.exe (pid %ps.pid) connected out to %net.dip:%net.dport
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,54 @@
+name: CCDC - Windows system DLL name loaded from unusual path
+id: b454bf4d-42b9-4558-b13e-c7672435d460
+version: 1.0.0
+description: |
+  Detects an unsigned/untrusted DLL that carries the name of a commonly
+  hijacked Windows system library (version.dll, dbghelp.dll, winmm.dll, ...)
+  being loaded from outside the Windows system directories. This is the
+  classic DLL search-order hijack or side-load.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1574
+  technique.name: Hijack Execution Flow
+  technique.ref: https://attack.mitre.org/techniques/T1574/
+  subtechnique.id: T1574.001
+  subtechnique.name: DLL
+  subtechnique.ref: https://attack.mitre.org/techniques/T1574/001/
+tags:
+  - ccdc
+  - dll-sideloading
+notes: |
+  CCDC behavior 8. Phantom DLL hijacks inside System32 itself are covered by
+  the stock rule "Potential privilege escalation via phantom DLL hijacking".
+
+condition: >
+  (load_unsigned_or_untrusted_dll) and
+  dll.name iin
+            (
+              'version.dll', 'winmm.dll', 'dbghelp.dll', 'dbgcore.dll', 'wtsapi32.dll',
+              'cryptbase.dll', 'cryptsp.dll', 'dwmapi.dll', 'uxtheme.dll', 'userenv.dll',
+              'profapi.dll', 'sspicli.dll', 'secur32.dll', 'netapi32.dll', 'wininet.dll',
+              'winhttp.dll', 'iphlpapi.dll', 'dnsapi.dll', 'mswsock.dll', 'propsys.dll',
+              'edputil.dll', 'xmllite.dll', 'dxgi.dll', 'd3d11.dll', 'cscapi.dll',
+              'srvcli.dll', 'oleacc.dll', 'mpr.dll', 'vaultcli.dll', 'wbemcomn.dll',
+              'amsi.dll', 'linkinfo.dll', 'ntshrui.dll', 'wlbsctrl.dll', 'tsmsisrv.dll',
+              'tsvipsrv.dll', 'ualapi.dll', 'wow64log.dll', 'fveapi.dll', 'shfolder.dll',
+              'msimg32.dll', 'mscms.dll', 'credui.dll', 'dbgeng.dll', 'wer.dll',
+              'apphelp.dll', 'samcli.dll', 'logoncli.dll', 'wkscli.dll', 'netutils.dll'
+            ) and
+  dll.path not imatches
+            (
+              '?:\\Windows\\System32\\*',
+              '?:\\Windows\\SysWOW64\\*',
+              '?:\\Windows\\WinSxS\\*',
+              '?:\\Windows\\Microsoft.NET\\*',
+              '?:\\Windows\\assembly\\*'
+            )
+
+output: >
+  %ps.exe loaded %dll.path, a system DLL name from a non-system location
+severity: high
+
+min-engine-version: 3.0.0

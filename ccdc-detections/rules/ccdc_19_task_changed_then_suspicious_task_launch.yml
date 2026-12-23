@@ -1,0 +1,45 @@
+name: CCDC - Scheduled task changed then used to launch suspicious program
+id: d8968f9d-ac76-47d5-a90f-a84c627d5c0b
+version: 1.0.0
+description: |
+  Detects a scheduled task definition being created or modified under
+  C:\Windows\System32\Tasks followed, within 30 minutes, by the Task Scheduler
+  launching a script interpreter, LOLBin or a binary from a writable path.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1053
+  technique.name: Scheduled Task/Job
+  technique.ref: https://attack.mitre.org/techniques/T1053/
+  subtechnique.id: T1053.005
+  subtechnique.name: Scheduled Task
+  subtechnique.ref: https://attack.mitre.org/techniques/T1053/005/
+tags:
+  - ccdc
+  - scheduled-task-persistence
+notes: |
+  CCDC behavior 19. The two events are correlated in time only: Fibratus can't
+  tie a task file to the process it later starts. Also covers GPO immediate
+  tasks (behavior 6) and remote atexec / schtasks /s.
+
+condition: >
+  sequence
+  maxspan 30m
+    |(create_file or write_file) and
+     file.path imatches '?:\\Windows\\System32\\Tasks\\*'
+    |
+    |spawn_process and
+     (ccdc_task_scheduler_parent) and
+     (
+       ps.name iin ccdc_script_hosts or
+       ps.name iin ccdc_lolbins or
+       ps.exe imatches ccdc_writable_paths
+     )
+    |
+
+output: >
+  Task %1.file.path changed by %1.ps.exe, then Task Scheduler launched %2.ps.exe: %2.ps.cmdline
+severity: high
+
+min-engine-version: 3.0.0

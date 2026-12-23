@@ -1,0 +1,41 @@
+name: CCDC - Web or database server process spawned shell or recon tool
+id: ff9baf06-f9a2-46bd-be0d-1bfa5dd7d48e
+version: 1.0.0
+description: |
+  Detects IIS worker processes, Apache/nginx, PHP, Tomcat/Java, Node, Exchange
+  workers and SQL Server (xp_cmdshell) launching command interpreters,
+  LOLBins or discovery tools, which is what web shells and RCE exploits do.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1505
+  technique.name: Server Software Component
+  technique.ref: https://attack.mitre.org/techniques/T1505/
+  subtechnique.id: T1505.003
+  subtechnique.name: Web Shell
+  subtechnique.ref: https://attack.mitre.org/techniques/T1505/003/
+tags:
+  - ccdc
+  - web-server-compromise
+notes: |
+  CCDC behavior 27. A few web apps legitimately shell out (for example PHP
+  calling ImageMagick); exclude those by command line. Strong `action: kill`
+  candidate on scored web servers, but test first so you don't kill a
+  scored service.
+
+condition: >
+  spawn_process and
+  ps.parent.name imatches ccdc_web_server_processes and
+  (
+    ps.name iin ccdc_script_hosts or
+    ps.name iin ccdc_lolbins or
+    ps.name iin ccdc_recon_tools or
+    ps.exe imatches ccdc_writable_paths
+  )
+
+output: >
+  Web/DB server %ps.parent.exe launched %ps.exe: %ps.cmdline (user %ps.username)
+severity: critical
+
+min-engine-version: 3.0.0

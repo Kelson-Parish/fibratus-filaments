@@ -1,0 +1,43 @@
+name: CCDC - Script interpreter launched by unusual parent
+id: bd7c1b24-5b51-4bd9-bf6a-df43e5ab5a6d
+version: 1.0.0
+description: |
+  Detects cmd / PowerShell / Windows Script Host / mshta started by a parent
+  that has no business running scripts: Office apps, print spooler, SQL
+  Server, DNS server, LSASS, proxy-execution LOLBins, search indexer,
+  accessibility tools on the logon screen, notepad/calc (common injection
+  hosts), etc.
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1059
+  technique.name: Command and Scripting Interpreter
+  technique.ref: https://attack.mitre.org/techniques/T1059/
+tags:
+  - ccdc
+  - script-host-abuse
+notes: |
+  CCDC behavior 20. Web server parents are handled by behavior 27, WMI by 10,
+  services by 18, Task Scheduler by 19.
+
+condition: >
+  spawn_process and
+  ps.name iin ccdc_script_hosts and
+  ps.parent.name iin
+            (
+              'winword.exe', 'excel.exe', 'powerpnt.exe', 'outlook.exe', 'msaccess.exe',
+              'mspub.exe', 'onenote.exe', 'visio.exe', 'spoolsv.exe', 'sqlservr.exe',
+              'dns.exe', 'lsass.exe', 'smss.exe', 'csrss.exe', 'wininit.exe',
+              'rundll32.exe', 'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe',
+              'regsvcs.exe', 'dllhost.exe', 'searchprotocolhost.exe', 'searchindexer.exe',
+              'msdtc.exe', 'certsrv.exe', 'dfsrs.exe', 'utilman.exe', 'sethc.exe', 'osk.exe',
+              'magnify.exe', 'narrator.exe', 'displayswitch.exe', 'atbroker.exe',
+              'notepad.exe', 'calc.exe', 'mspaint.exe'
+            )
+
+output: >
+  %ps.parent.exe launched %ps.exe: %ps.cmdline (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

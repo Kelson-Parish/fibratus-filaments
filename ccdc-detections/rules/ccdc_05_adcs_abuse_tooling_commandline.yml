@@ -1,0 +1,48 @@
+name: CCDC - AD CS abuse tooling command line
+id: 62c50b13-f579-404d-a431-37ca928c6ea9
+version: 1.0.0
+description: |
+  Detects Active Directory Certificate Services abuse tooling and commands:
+  Certify/Certipy template enumeration and requests, certificate requests with
+  an attacker-supplied SAN, certificate-based TGT requests, PFX export, and
+  enabling EDITF_ATTRIBUTESUBJECTALTNAME2 (ESC6).
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1649
+  technique.name: Steal or Forge Authentication Certificates
+  technique.ref: https://attack.mitre.org/techniques/T1649/
+tags:
+  - ccdc
+  - adcs
+notes: |
+  CCDC behavior 5. Partial: certificate enrollment itself is logged by the CA
+  (events 4886/4887), which Fibratus does not collect.
+
+condition: >
+  spawn_process and
+  (
+    ps.pe.file.name iin ('Certify.exe', 'ForgeCert.exe', 'PassTheCert.exe') or
+    ps.cmdline imatches
+            (
+              '*Certify* find*',
+              '*Certify* request*',
+              '*certipy*',
+              '*ForgeCert*',
+              '*PassTheCert*',
+              '* asktgt *certificate:*',
+              '*certreq*-attrib*SAN:*',
+              '*certutil*-exportPFX*',
+              '*certutil*-setreg*EditFlags*',
+              '*EDITF_ATTRIBUTESUBJECTALTNAME2*',
+              '*Set-ADCSTemplate*',
+              '*Get-ADCSTemplate*'
+            )
+  )
+
+output: >
+  AD CS abuse command executed: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

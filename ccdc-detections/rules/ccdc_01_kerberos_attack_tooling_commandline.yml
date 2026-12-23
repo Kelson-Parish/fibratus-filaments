@@ -1,0 +1,71 @@
+name: CCDC - Kerberos attack tooling command line
+id: e679a841-b479-4548-9d81-fec5903c1ea8
+version: 1.0.0
+description: |
+  Detects process command lines and binaries associated with Kerberoasting,
+  AS-REP roasting, ticket forging/pass-the-ticket and SPN / no-preauth account
+  enumeration (Rubeus, Mimikatz kerberos module, Impacket, PowerView, setspn).
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1558
+  technique.name: Steal or Forge Kerberos Tickets
+  technique.ref: https://attack.mitre.org/techniques/T1558/
+  subtechnique.id: T1558.003
+  subtechnique.name: Kerberoasting
+  subtechnique.ref: https://attack.mitre.org/techniques/T1558/003/
+tags:
+  - ccdc
+  - kerberoasting
+  - as-rep-roasting
+  - golden-silver-ticket
+  - delegation-abuse
+notes: |
+  CCDC behaviors 1, 2, 3, 13. Catches tools run as a process on a Windows host.
+  Misses in-memory execution (execute-assembly, reflective PowerShell) and
+  attacks launched from the red team's own Linux boxes. 4194304 is the
+  DONT_REQ_PREAUTH userAccountControl bit used in AS-REP target LDAP filters.
+
+condition: >
+  spawn_process and
+  (
+    ps.pe.file.name iin ('Rubeus.exe', 'kekeo.exe') or
+    ps.cmdline imatches
+            (
+              '*kerberoast*',
+              '*asreproast*',
+              '*GetUserSPNs*',
+              '*GetNPUsers*',
+              '*getTGT*',
+              '*getST.py*',
+              '*ticketer*',
+              '*kerberos::*',
+              '*KerberosRequestorSecurityToken*',
+              '*Rubeus*',
+              '* asktgt *',
+              '* asktgs *',
+              '* s4u *',
+              '* tgtdeleg*',
+              '* golden /*',
+              '* silver /*',
+              '* diamond /*',
+              '*/ptt*',
+              '*/krbtgt:*',
+              '*/rc4:*',
+              '*/aes256:*',
+              '*4194304*',
+              '*setspn* -q *',
+              '*setspn* -t *',
+              '*Get-DomainUser*-SPN*',
+              '*Get-DomainUser*-PreauthNotRequired*',
+              '*Get-ADUser*ServicePrincipalName*',
+              '*Get-ADUser*DoesNotRequirePreAuth*'
+            )
+  )
+
+output: >
+  Kerberos attack tooling executed: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

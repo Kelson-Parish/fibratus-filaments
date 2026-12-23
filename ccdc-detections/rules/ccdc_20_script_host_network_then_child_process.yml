@@ -1,0 +1,37 @@
+name: CCDC - Script host connected out then spawned a child
+id: 322dd9f5-e861-46a2-a5c5-33aaf8745921
+version: 1.0.0
+description: |
+  Detects a script interpreter making an outbound connection to a non-team
+  address and then launching a child process within 5 minutes, which is the
+  download-and-execute / stager pattern.
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1059
+  technique.name: Command and Scripting Interpreter
+  technique.ref: https://attack.mitre.org/techniques/T1059/
+tags:
+  - ccdc
+  - script-host-abuse
+notes: |
+  CCDC behavior 20. Depends on the ccdc_remote_dip macro being configured.
+
+condition: >
+  sequence
+  maxspan 5m
+    |connect_socket and
+     ps.name iin ccdc_script_hosts and
+     ccdc_remote_dip
+    | by ps.uuid
+    |spawn_process and
+     ps.parent.name iin ccdc_script_hosts and
+     ps.name not iin ('conhost.exe')
+    | by ps.parent.uuid
+
+output: >
+  %1.ps.exe connected to %1.net.dip:%1.net.dport and then launched %2.ps.exe (%2.ps.cmdline)
+severity: medium
+
+min-engine-version: 3.0.0

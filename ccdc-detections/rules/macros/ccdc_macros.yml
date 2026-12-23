@@ -1,0 +1,92 @@
+# BYU CCDC macro library for Fibratus.
+#
+# Load this file IN ADDITION TO the stock macro library that ships with Fibratus
+# (C:\Program Files\Fibratus\Rules\Macros\macros.yml). The CCDC rules use stock
+# macros such as spawn_process, open_process, create_file, load_dll, etc.
+#
+#   filters:
+#     macros:
+#       from-paths:
+#         - C:\Program Files\Fibratus\Rules\Macros\*.yml
+#         - C:\Program Files\Fibratus\Rules\CCDC\macros\*.yml
+#
+# >>> EDIT BEFORE COMPETITION: ccdc_remote_dip <<<
+# Add your team's internal subnets to the cidr_contains() list so traffic between
+# your own boxes is not treated as "remote". Do NOT add the whole RFC1918 space
+# unless you know the red team is not coming from it.
+
+- macro: ccdc_remote_dip
+  description: |
+    True when the destination IP is not loopback, link-local, multicast,
+    broadcast, or one of the team's own subnets. EDIT the CIDR list.
+  expr: >
+    net.dip != 0.0.0.0 and
+    net.dip not in ('0:0:0:0:0:0:0:1', '::1') and
+    not cidr_contains(net.dip,
+                      '127.0.0.0/8',
+                      '169.254.0.0/16',
+                      '224.0.0.0/4',
+                      '255.255.255.255/32'
+                      )
+
+- macro: ccdc_writable_paths
+  description: User-writable or commonly abused staging locations.
+  list: [
+    "?:\\Users\\Public\\*",
+    "?:\\Users\\*\\AppData\\*",
+    "?:\\Users\\*\\Downloads\\*",
+    "?:\\Users\\*\\Desktop\\*",
+    "?:\\Users\\*\\Documents\\*",
+    "?:\\ProgramData\\*",
+    "?:\\Windows\\Temp\\*",
+    "?:\\Windows\\Tasks\\*",
+    "?:\\Windows\\Tracing\\*",
+    "?:\\Windows\\debug\\*",
+    "?:\\Windows\\System32\\spool\\drivers\\color\\*",
+    "?:\\Windows\\System32\\Tasks\\*",
+    "?:\\PerfLogs\\*",
+    "?:\\$Recycle.Bin\\*",
+    "?:\\Temp\\*",
+    "?:\\tmp\\*",
+    "?:\\inetpub\\*",
+    "?:\\xampp\\htdocs\\*"
+    ]
+
+- macro: ccdc_script_hosts
+  description: Script interpreters.
+  list: [powershell.exe, pwsh.exe, powershell_ise.exe, cscript.exe, wscript.exe, mshta.exe, cmd.exe]
+
+- macro: ccdc_lolbins
+  description: Built-in Windows binaries commonly abused for proxy execution, download, or staging.
+  list: [
+    rundll32.exe, regsvr32.exe, mshta.exe, certutil.exe, bitsadmin.exe, msbuild.exe,
+    installutil.exe, regasm.exe, regsvcs.exe, cmstp.exe, odbcconf.exe, forfiles.exe,
+    pcalua.exe, wmic.exe, esentutl.exe, expand.exe, extrac32.exe, curl.exe, finger.exe,
+    desktopimgdownldr.exe, msiexec.exe, hh.exe, xwizard.exe, ieexec.exe, mavinject.exe,
+    msxsl.exe, csc.exe, vbc.exe, jsc.exe, msdt.exe, scriptrunner.exe, syncappvpublishingserver.exe,
+    replace.exe, presentationhost.exe, ftp.exe, tar.exe
+    ]
+
+- macro: ccdc_recon_tools
+  description: Host, account, domain, and network discovery utilities.
+  list: [
+    whoami.exe, net.exe, net1.exe, nltest.exe, ipconfig.exe, systeminfo.exe, tasklist.exe,
+    quser.exe, qwinsta.exe, query.exe, netstat.exe, arp.exe, route.exe, hostname.exe,
+    dsquery.exe, adfind.exe, nslookup.exe, klist.exe, cmdkey.exe, setspn.exe, gpresult.exe,
+    netsh.exe, sc.exe, reg.exe, wmic.exe, ping.exe, tracert.exe, getmac.exe, nbtstat.exe,
+    csvde.exe, ldifde.exe, dsget.exe, wevtutil.exe, fsutil.exe, driverquery.exe
+    ]
+
+- macro: ccdc_web_server_processes
+  description: Web/app server worker processes (wildcards allowed, use with imatches).
+  list: [
+    "w3wp.exe", "httpd.exe", "nginx.exe", "php-cgi.exe", "php.exe", "tomcat*.exe",
+    "java.exe", "javaw.exe", "UMWorkerProcess.exe", "lighttpd.exe", "caddy.exe",
+    "node.exe", "beasvc.exe", "coldfusion.exe", "jrun.exe", "sqlservr.exe"
+    ]
+
+- macro: ccdc_task_scheduler_parent
+  description: The parent of a process launched by the Task Scheduler service.
+  expr: >
+    (ps.parent.name ~= 'svchost.exe' and ps.parent.cmdline imatches '*Schedule*') or
+    ps.parent.name ~= 'taskeng.exe'

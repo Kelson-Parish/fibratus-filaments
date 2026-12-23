@@ -1,0 +1,59 @@
+name: CCDC - Archive created in staging location
+id: 0d2a9fe9-8547-4997-9f67-0a5b0fdfb619
+version: 1.0.0
+description: |
+  Detects archive files written to common staging locations (Public, Temp,
+  ProgramData, PerfLogs, web roots, Recycle Bin) by archivers, shells or
+  PowerShell, plus any BloodHound collection zip.
+labels:
+  tactic.id: TA0009
+  tactic.name: Collection
+  tactic.ref: https://attack.mitre.org/tactics/TA0009/
+  technique.id: T1560
+  technique.name: Archive Collected Data
+  technique.ref: https://attack.mitre.org/techniques/T1560/
+  subtechnique.id: T1560.001
+  subtechnique.name: Archive via Utility
+  subtechnique.ref: https://attack.mitre.org/techniques/T1560/001/
+tags:
+  - ccdc
+  - discovery
+  - data-theft
+notes: |
+  CCDC behaviors 24 and 28. Staging into a web root (inetpub / htdocs) is a
+  favorite way to pull data out over HTTP, so treat those hits as urgent.
+
+condition: >
+  create_file and
+  file.extension iin ('.zip', '.7z', '.rar', '.cab', '.tar', '.gz', '.tgz') and
+  (
+    file.name imatches '*BloodHound*.zip' or
+    (
+      ps.name iin
+            (
+              '7z.exe', '7za.exe', '7zr.exe', '7zg.exe', 'rar.exe', 'winrar.exe',
+              'makecab.exe', 'diantz.exe', 'tar.exe', 'powershell.exe', 'pwsh.exe',
+              'cmd.exe', 'certutil.exe', 'compact.exe'
+            ) and
+      file.path imatches
+            (
+              '?:\\Users\\Public\\*',
+              '?:\\Windows\\Temp\\*',
+              '?:\\ProgramData\\*',
+              '?:\\PerfLogs\\*',
+              '?:\\Temp\\*',
+              '?:\\tmp\\*',
+              '?:\\inetpub\\*',
+              '?:\\xampp\\htdocs\\*',
+              '?:\\$Recycle.Bin\\*',
+              '?:\\Windows\\Tasks\\*',
+              '?:\\Users\\*\\AppData\\Local\\Temp\\*'
+            )
+    )
+  )
+
+output: >
+  %ps.exe created archive %file.path (cmdline %ps.cmdline)
+severity: medium
+
+min-engine-version: 3.0.0

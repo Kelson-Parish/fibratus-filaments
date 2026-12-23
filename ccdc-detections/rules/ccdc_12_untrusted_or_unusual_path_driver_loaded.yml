@@ -1,0 +1,44 @@
+name: CCDC - Untrusted or unusually located kernel driver loaded
+id: 607daf3d-1147-4935-8fd7-3523a4cf666d
+version: 1.0.0
+description: |
+  Detects a kernel driver load where the driver is unsigned, fails trust
+  validation, or lives outside the normal driver directories (for example a
+  .sys file in Temp, ProgramData or a user profile).
+labels:
+  tactic.id: TA0004
+  tactic.name: Privilege Escalation
+  tactic.ref: https://attack.mitre.org/tactics/TA0004/
+  technique.id: T1068
+  technique.name: Exploitation for Privilege Escalation
+  technique.ref: https://attack.mitre.org/techniques/T1068/
+tags:
+  - ccdc
+  - driver-abuse
+notes: |
+  CCDC behavior 12. Drivers loaded at boot before Fibratus starts are not
+  seen. A signed vulnerable driver (BYOVD) passes the signature checks; see
+  the vulnerable-driver rule for that case.
+
+condition: >
+  load_driver and
+  (
+    module.signature.exists = false or
+    module.signature.trusted = false or
+    module.path imatches ccdc_writable_paths or
+    module.path not imatches
+            (
+              '?:\\Windows\\System32\\*',
+              '?:\\Windows\\SysWOW64\\*',
+              '?:\\Windows\\WinSxS\\*',
+              '?:\\Program Files\\*',
+              '?:\\Program Files (x86)\\*',
+              '\\SystemRoot\\*'
+            )
+  )
+
+output: >
+  Kernel driver %module.path loaded (signed=%module.signature.exists trusted=%module.signature.trusted)
+severity: high
+
+min-engine-version: 3.0.0

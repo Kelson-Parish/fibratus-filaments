@@ -1,0 +1,192 @@
+<#
+.SYNOPSIS
+  Generates harmless activity that should trip each ccdc_hunt filament detector.
+
+.DESCRIPTION
+  Run this in a second window while `fibratus run -f ccdc_hunt` is running.
+  Nothing malicious runs. Everything stays on this VM:
+    - built-in discovery commands (whoami, ipconfig, ...)
+    - files created, renamed and deleted under %TEMP%\ccdc_hunt_test
+    - DNS lookups of random names under example.com (a reserved domain)
+    - TCP connections to listeners this script opens on ports 21, 8443, 8444,
+      using the VM's own IP address and 127.0.0.x
+
+  The three network tests that need a "remote" address (beacon, auth, exfil)
+  use this VM's own LAN IP. If you added that subnet to TEAM_SUBNETS in
+  ccdc_hunt.py, those tests won't fire. Use the default TEAM_SUBNETS while
+  testing.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1 -Test dns
+#>
+param(
+    [ValidateSet('all', 'recon', 'files', 'dns', 'beacon', 'fanout', 'auth', 'exfil')]
+    [string]$Test = 'all',
+
+    # Address the filament should treat as remote. Defaults to this VM's own LAN IP.
+    [string]$TargetIP
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-Step([string]$Name, [string]$Expect) {
+    Write-Host ''
+    Write-Host "=== $Name ===" -ForegroundColor Cyan
+    Write-Host "Expect in the filament window: $Expect" -ForegroundColor Yellow
+}
+
+function Get-OwnIP {
+    $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+        Select-Object -First 1 -ExpandProperty IPAddress
+    if (-not $ip) { throw 'No non-loopback IPv4 address found. Pass -TargetIP <address>.' }
+    return $ip
+}
+
+function New-Listener([int]$Port) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
+    $listener.Start()
+    return $listener
+}
+
+function Connect-Once([string]$IP, [int]$Port, $Listener) {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    $client.Connect($IP, $Port)
+    $server = $Listener.AcceptTcpClient()
+    $server.Close()
+    $client.Close()
+}
+
+function Test-Recon {
+    Write-Step 'recon_burst (behavior 24)' 'Burst of discovery commands'
+    whoami | Out-Null
+    hostname | Out-Null
+    ipconfig | Out-Null
+    tasklist | Out-Null
+    net user | Out-Null
+    arp -a | Out-Null
+    route print | Out-Null
+    Write-Host 'Ran 7 discovery tools from one parent process.'
+}
+
+function Test-Files {
+    Write-Step 'file_burst (behavior 25)' 'Mass file rename/delete (ransomware-like)'
+    $root = Join-Path $env:TEMP 'ccdc_hunt_test'
+    if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+    $paths = @()
+    foreach ($d in 1..15) {
+        $dir = Join-Path $root "folder$d"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        foreach ($f in 1..8) {
+            $p = Join-Path $dir "document$f.txt"
+            [System.IO.File]::WriteAllText($p, 'ccdc filament test file')
+            $paths += $p
+        }
+    }
+    foreach ($p in $paths) { [System.IO.File]::Move($p, "$p.locked") }
+    Remove-Item $root -Recurse -Force
+    Write-Host "Renamed $($paths.Count) files across 15 folders, then deleted them."
+}
+
+function Test-Dns {
+    Write-Step 'dns_volume (behavior 14)' 'High volume of unique DNS subdomains'
+    $tasks = foreach ($i in 1..80) {
+        $label = [guid]::NewGuid().ToString('N').Substring(0, 16)
+        [System.Net.Dns]::GetHostAddressesAsync("$label.example.com")
+    }
+    try {
+        [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks, 20000) | Out-Null
+    } catch {
+        # lookups of made-up names fail with "host not found"; that's expected
+    }
+    Write-Host 'Issued 80 lookups for random <name>.example.com names.'
+}
+
+function Test-Beacon([string]$IP) {
+    Write-Step 'beacon (behavior 15)' 'Possible C2 beaconing  (takes about 60 seconds)'
+    $listener = New-Listener 8443
+    try {
+        foreach ($i in 1..10) {
+            Connect-Once $IP 8443 $listener
+            Write-Host "  connection $i to ${IP}:8443"
+            if ($i -lt 10) { Start-Sleep -Milliseconds (6000 + (Get-Random -Minimum -300 -Maximum 300)) }
+        }
+    } finally {
+        $listener.Stop()
+    }
+}
+
+function Test-Fanout {
+    Write-Step 'fanout (behaviors 16/24)' 'Process connecting to many hosts on auth/admin ports'
+    $listener = New-Listener 21
+    try {
+        foreach ($n in 2..17) { Connect-Once "127.0.0.$n" 21 $listener }
+    } finally {
+        $listener.Stop()
+    }
+    Write-Host 'Connected to 16 different 127.0.0.x addresses on port 21.'
+}
+
+function Test-Auth([string]$IP) {
+    Write-Step 'auth_burst (behavior 16)' 'Inbound connection burst to authentication port'
+    $listener = New-Listener 21
+    try {
+        foreach ($i in 1..45) { Connect-Once $IP 21 $listener }
+    } finally {
+        $listener.Stop()
+    }
+    Write-Host "Opened 45 connections to ${IP}:21."
+}
+
+function Test-Exfil([string]$IP) {
+    Write-Step 'exfil (behavior 28)' 'Large outbound data transfer'
+    $listener = New-Listener 8444
+    $client = $null
+    $server = $null
+    try {
+        $client = [System.Net.Sockets.TcpClient]::new()
+        $client.Connect($IP, 8444)
+        $server = $listener.AcceptTcpClient()
+        $drain = $server.GetStream().CopyToAsync([System.IO.Stream]::Null)
+        $buffer = New-Object byte[] (1MB)
+        $stream = $client.GetStream()
+        foreach ($i in 1..120) { $stream.Write($buffer, 0, $buffer.Length) }
+        $client.Close()
+        $drain.Wait(15000) | Out-Null
+        Write-Host "Sent 120 MB of zeros to ${IP}:8444 (received and discarded locally)."
+    } finally {
+        if ($client) { $client.Close() }
+        if ($server) { $server.Close() }
+        $listener.Stop()
+    }
+}
+
+if (-not $TargetIP -and $Test -in @('all', 'beacon', 'auth', 'exfil')) { $TargetIP = Get-OwnIP }
+if ($TargetIP) { Write-Host "Using $TargetIP as the 'remote' address." }
+
+$ran = @()
+foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon')) {
+    if ($Test -ne 'all' -and $Test -ne $t) { continue }
+    try {
+        switch ($t) {
+            'recon'  { Test-Recon }
+            'files'  { Test-Files }
+            'dns'    { Test-Dns }
+            'fanout' { Test-Fanout }
+            'auth'   { Test-Auth $TargetIP }
+            'exfil'  { Test-Exfil $TargetIP }
+            'beacon' { Test-Beacon $TargetIP }
+        }
+        $ran += $t
+    } catch {
+        Write-Host "  $t test failed to run: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    Start-Sleep -Seconds 3
+}
+
+Write-Host ''
+Write-Host "Done. Tests run: $($ran -join ', ')" -ForegroundColor Green
+Write-Host 'Check the filament window for [CCDC-HUNT ALERT] lines, or run:'
+Write-Host "  Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Fibratus'} -MaxEvents 20 | Format-List TimeCreated, Message"

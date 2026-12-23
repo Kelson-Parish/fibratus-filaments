@@ -1,0 +1,51 @@
+name: CCDC - GPO execution or privilege settings modified in SYSVOL
+id: 4be9f0a6-ec4d-4858-beea-4922680cb326
+version: 1.0.0
+description: |
+  Detects creation or modification of Group Policy files in SYSVOL that grant
+  code execution or privileges on every machine the GPO applies to: startup /
+  logon scripts, immediate scheduled tasks (ScheduledTasks.xml), services,
+  restricted groups / local group membership, security templates and
+  Registry.pol (e.g. Run keys). This is what SharpGPOAbuse / pyGPOAbuse write.
+labels:
+  tactic.id: TA0004
+  tactic.name: Privilege Escalation
+  tactic.ref: https://attack.mitre.org/tactics/TA0004/
+  technique.id: T1484
+  technique.name: Domain or Tenant Policy Modification
+  technique.ref: https://attack.mitre.org/techniques/T1484/
+  subtechnique.id: T1484.001
+  subtechnique.name: Group Policy Modification
+  subtechnique.ref: https://attack.mitre.org/techniques/T1484/001/
+tags:
+  - ccdc
+  - gpo-abuse
+notes: |
+  CCDC behavior 6. Deploy on domain controllers. Edits made remotely over SMB
+  show up as the System process (pid 4). EXPECT alerts while your own team is
+  hardening GPOs; confirm each one against what the team changed.
+  DFS-R replication between DCs is excluded.
+
+condition: >
+  (create_file or write_file) and
+  file.path imatches
+            (
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Machine\\Scripts\\*',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\User\\Scripts\\*',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Preferences\\ScheduledTasks\\ScheduledTasks.xml',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Preferences\\Services\\Services.xml',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Preferences\\Groups\\Groups.xml',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf',
+              '?:\\Windows\\SYSVOL\\*\\Policies\\*\\Registry.pol'
+            ) and
+  ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\dfsrs.exe',
+              '?:\\Windows\\System32\\ntfrs.exe'
+            )
+
+output: >
+  Group Policy file %file.path modified by %ps.exe (pid %ps.pid, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

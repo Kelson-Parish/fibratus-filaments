@@ -1,0 +1,45 @@
+name: CCDC - PowerShell suspicious command line
+id: fe9ccd6d-b773-4ab5-b8fa-289b96cfe407
+version: 1.0.0
+description: |
+  Detects PowerShell started with encoded commands, download cradles,
+  in-memory assembly loading, AMSI bypass strings, reverse-shell sockets or
+  hidden-window flags.
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1059
+  technique.name: Command and Scripting Interpreter
+  technique.ref: https://attack.mitre.org/techniques/T1059/
+  subtechnique.id: T1059.001
+  subtechnique.name: PowerShell
+  subtechnique.ref: https://attack.mitre.org/techniques/T1059/001/
+tags:
+  - ccdc
+  - script-host-abuse
+notes: |
+  CCDC behavior 20. Your own team's hardening one-liners that download tools
+  (Invoke-WebRequest to GitHub) will also hit; read the command line before
+  you panic.
+
+condition: >
+  spawn_process and
+  ps.name iin ('powershell.exe', 'pwsh.exe', 'powershell_ise.exe') and
+  ps.cmdline imatches
+            (
+              '* -e *', '* -en *', '* -enc*', '* -ec *', '*-EncodedCommand*',
+              '*FromBase64String*', '*IEX *', '*IEX(*', '*Invoke-Expression*',
+              '*DownloadString*', '*DownloadFile*', '*DownloadData*', '*Net.WebClient*',
+              '*Invoke-WebRequest*', '*iwr *', '*Invoke-RestMethod*', '*irm *',
+              '*Start-BitsTransfer*', '*-w hidden*', '*-WindowStyle h*', '*-win h*',
+              '*AmsiUtils*', '*amsiInitFailed*', '*Reflection.Assembly*Load*',
+              '*System.Net.Sockets.TCPClient*', '*GetStream()*', '*-nop*-w*h*',
+              '*DisableRealtimeMonitoring*'
+            )
+
+output: >
+  Suspicious PowerShell: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

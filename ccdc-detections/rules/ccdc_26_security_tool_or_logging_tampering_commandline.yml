@@ -1,0 +1,83 @@
+name: CCDC - Security tool, firewall or logging tampering command
+id: b83c3edf-cd77-488e-90ef-70d6460b1b1d
+version: 1.0.0
+description: |
+  Detects commands that disable or blind defenses: Defender preference
+  changes and exclusions, stopping/deleting security and logging services
+  (Defender, Sysmon, EventLog, Fibratus), killing security processes,
+  turning off or opening the Windows Firewall, clearing event logs, wiping
+  audit policy, unloading minifilters and enabling test-signed drivers.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1562
+  technique.name: Impair Defenses
+  technique.ref: https://attack.mitre.org/techniques/T1562/
+tags:
+  - ccdc
+  - defense-evasion
+notes: |
+  CCDC behavior 26. Adding firewall rules is something your team does too;
+  those patterns are kept because red teams open ports for C2 and RDP. The
+  stock "Clear Eventlog" rule catches log clearing at the file level.
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*Set-MpPreference*-Disable*',
+              '*Set-MpPreference*-ExclusionPath*',
+              '*Add-MpPreference*-Exclusion*',
+              '*Uninstall-WindowsFeature*Defender*',
+              '*MpCmdRun*-RemoveDefinitions*',
+              '*sc*stop*WinDefend*',
+              '*sc*config*WinDefend*',
+              '*sc*stop*Sense*',
+              '*sc*stop*Sysmon*',
+              '*sc*delete*Sysmon*',
+              '*sc*stop*EventLog*',
+              '*sc*config*EventLog*disabled*',
+              '*sc*stop*fibratus*',
+              '*sc*delete*fibratus*',
+              '*sc*config*fibratus*',
+              '*net*stop*fibratus*',
+              '*net*stop*WinDefend*',
+              '*net*stop*EventLog*',
+              '*Stop-Service*fibratus*',
+              '*Stop-Service*EventLog*',
+              '*Stop-Service*WinDefend*',
+              '*taskkill*fibratus*',
+              '*taskkill*MsMpEng*',
+              '*taskkill*Sysmon*',
+              '*Stop-Process*fibratus*',
+              '*sysmon*-u*',
+              '*netsh*advfirewall*set*state*off*',
+              '*netsh*firewall*set*opmode*disable*',
+              '*netsh*advfirewall*reset*',
+              '*netsh*advfirewall*firewall*add*rule*allow*',
+              '*netsh*interface*portproxy*add*',
+              '*Set-NetFirewallProfile*-Enabled*False*',
+              '*New-NetFirewallRule*-Action*Allow*',
+              '*Disable-NetFirewallRule*',
+              '*wevtutil*cl *',
+              '*wevtutil*clear-log*',
+              '*wevtutil*sl*/e:false*',
+              '*Clear-EventLog*',
+              '*Remove-EventLog*',
+              '*Limit-EventLog*',
+              '*auditpol*/clear*',
+              '*auditpol*/remove*',
+              '*auditpol*/success:disable*',
+              '*fltmc*unload*',
+              '*bcdedit*testsigning*on*',
+              '*bcdedit*nointegritychecks*on*',
+              '*logman*stop*EventLog-*',
+              '*logman*delete*'
+            )
+
+output: >
+  Defense tampering: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: critical
+
+min-engine-version: 3.0.0

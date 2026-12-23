@@ -1,0 +1,44 @@
+name: CCDC - WMI provider host spawned suspicious process
+id: e441db57-6bd6-4327-af32-f94b1df8550c
+version: 1.0.0
+description: |
+  Detects WmiPrvSE.exe launching a script interpreter, LOLBin, discovery tool
+  or a binary from a writable path. Remote or local Win32_Process.Create and
+  WMI CommandLineEventConsumer persistence both surface as WmiPrvSE children.
+  Impacket wmiexec's output redirection to \\127.0.0.1\ADMIN$\__<ts> is
+  matched explicitly.
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1047
+  technique.name: Windows Management Instrumentation
+  technique.ref: https://attack.mitre.org/techniques/T1047/
+tags:
+  - ccdc
+  - wmi
+  - lateral-movement
+notes: |
+  CCDC behavior 10 (also 17). Management agents that use WMI to start
+  processes need to be excluded by ps.exe.
+
+condition: >
+  spawn_process and
+  ps.parent.name ~= 'wmiprvse.exe' and
+  (
+    ps.name iin ccdc_script_hosts or
+    ps.name iin ccdc_lolbins or
+    ps.name iin ccdc_recon_tools or
+    ps.exe imatches ccdc_writable_paths or
+    ps.cmdline imatches
+            (
+              '*\\\\127.0.0.1\\ADMIN$\\__*',
+              '*\\\\127.0.0.1\\C$\\__*'
+            )
+  )
+
+output: >
+  WmiPrvSE.exe launched %ps.exe: %ps.cmdline (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

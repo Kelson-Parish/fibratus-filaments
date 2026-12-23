@@ -1,0 +1,53 @@
+name: CCDC - Trusted binary loaded unsigned DLL from writable path
+id: c571a9f4-4d61-47e0-8d19-f03997cc0722
+version: 1.0.0
+description: |
+  Detects DLL side-loading / search-order hijacking: an unsigned or untrusted
+  DLL loaded from a user-writable location either by a binary installed under
+  Windows / Program Files, or by a Microsoft-signed binary that has been
+  copied next to the DLL in a writable folder.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1574
+  technique.name: Hijack Execution Flow
+  technique.ref: https://attack.mitre.org/techniques/T1574/
+  subtechnique.id: T1574.002
+  subtechnique.name: DLL Side-Loading
+  subtechnique.ref: https://attack.mitre.org/techniques/T1574/002/
+tags:
+  - ccdc
+  - dll-sideloading
+notes: |
+  CCDC behavior 8. Microsoft-signed apps installed per user in AppData (Teams,
+  OneDrive, VS Code) can trip the second branch on workstations. Servers
+  should be quiet. Exclude noisy DLL paths in the last block.
+
+condition: >
+  (load_unsigned_or_untrusted_dll) and
+  dll.path imatches ccdc_writable_paths and
+  (
+    ps.exe imatches
+            (
+              '?:\\Windows\\*',
+              '?:\\Program Files\\*',
+              '?:\\Program Files (x86)\\*'
+            ) or
+    (
+      dir(dll.path) ~= dir(ps.exe) and
+      ps.signature.trusted = true and
+      ps.signature.subject imatches '*Microsoft*'
+    )
+  ) and
+  dll.path not imatches
+            (
+              '?:\\Users\\*\\AppData\\Local\\Programs\\Microsoft VS Code\\*',
+              '?:\\Users\\*\\AppData\\Local\\Microsoft\\OneDrive\\*'
+            )
+
+output: >
+  %ps.exe loaded untrusted DLL %dll.path from a writable location
+severity: high
+
+min-engine-version: 3.0.0

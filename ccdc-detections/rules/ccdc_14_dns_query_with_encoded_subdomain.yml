@@ -1,0 +1,58 @@
+name: CCDC - DNS query with encoded subdomain or suspicious record type
+id: 3ac5560d-caa7-4ee5-8f62-66597ab459db
+version: 1.0.0
+description: |
+  Detects DNS queries typical of DNS tunneling / DNS C2 (dnscat2, iodine,
+  Cobalt Strike DNS beacons, DNS exfil one-liners): a single label of 40+
+  characters, an overall name longer than 100 characters, or TXT / NULL
+  record lookups made by script hosts, LOLBins, unsigned binaries or binaries
+  in writable paths.
+labels:
+  tactic.id: TA0011
+  tactic.name: Command and Control
+  tactic.ref: https://attack.mitre.org/tactics/TA0011/
+  technique.id: T1071
+  technique.name: Application Layer Protocol
+  technique.ref: https://attack.mitre.org/techniques/T1071/
+  subtechnique.id: T1071.004
+  subtechnique.name: DNS
+  subtechnique.ref: https://attack.mitre.org/techniques/T1071/004/
+tags:
+  - ccdc
+  - dns-tunneling
+notes: |
+  CCDC behavior 14. QueryDns comes from the Windows DNS Client, so it only sees
+  lookups that go through the resolver. Tools that send raw UDP/53 themselves
+  are caught by the "Direct DNS traffic" rule. Query VOLUME per process is
+  measured by the ccdc_hunt filament. Some AV cloud lookups use long hashed
+  names; exclude their domains below if they show up.
+
+condition: >
+  query_dns and
+  dns.name not imatches
+            (
+              '*.in-addr.arpa',
+              '*.ip6.arpa',
+              '_*',
+              '*.sophosxl.net',
+              '*.mcafee.com'
+            ) and
+  (
+    regex(dns.name, '^[A-Za-z0-9_-]{40,}[.]', '[.][A-Za-z0-9_-]{40,}[.]') = true or
+    length(dns.name) > 100 or
+    (
+      dns.rr iin ('TEXT', 'NULL') and
+      (
+        ps.name iin ccdc_script_hosts or
+        ps.name iin ccdc_lolbins or
+        ps.exe imatches ccdc_writable_paths or
+        ps.signature.exists = false
+      )
+    )
+  )
+
+output: >
+  %ps.exe queried suspicious DNS name %dns.name (type %dns.rr)
+severity: high
+
+min-engine-version: 3.0.0

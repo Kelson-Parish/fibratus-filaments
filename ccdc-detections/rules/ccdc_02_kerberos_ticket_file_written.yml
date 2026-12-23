@@ -1,0 +1,34 @@
+name: CCDC - Kerberos ticket file written to disk
+id: 9a0f83e9-ed7c-4d89-b922-aaadb964872b
+version: 1.0.0
+description: |
+  Detects creation of Kerberos ticket files (.kirbi from Mimikatz/Rubeus,
+  .ccache from Impacket). Ticket export/import is a precursor to
+  pass-the-ticket and golden/silver ticket use.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1558
+  technique.name: Steal or Forge Kerberos Tickets
+  technique.ref: https://attack.mitre.org/techniques/T1558/
+  subtechnique.id: T1558.001
+  subtechnique.name: Golden Ticket
+  subtechnique.ref: https://attack.mitre.org/techniques/T1558/001/
+tags:
+  - ccdc
+  - golden-silver-ticket
+notes: |
+  CCDC behavior 2. Partial: forged tickets injected straight into memory
+  (kerberos::ptt from a base64 blob, Rubeus /ptt) never touch disk. Use
+  together with the Kerberos tooling command-line rule.
+
+condition: >
+  create_file and
+  file.extension iin ('.kirbi', '.ccache')
+
+output: >
+  Kerberos ticket file %file.path written by %ps.exe (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,45 @@
+name: CCDC - Web server process wrote executable or script content
+id: 320a3b06-ab37-4f0e-929b-3bfce896ef6b
+version: 1.0.0
+description: |
+  Detects a web/app server process creating server-side script pages (aspx,
+  php, jsp, ...), executables, DLLs or Windows scripts, which is how
+  file-upload bugs and web shells plant second-stage shells or tooling.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1505
+  technique.name: Server Software Component
+  technique.ref: https://attack.mitre.org/techniques/T1505/
+  subtechnique.id: T1505.003
+  subtechnique.name: Web Shell
+  subtechnique.ref: https://attack.mitre.org/techniques/T1505/003/
+tags:
+  - ccdc
+  - web-server-compromise
+notes: |
+  CCDC behavior 27. CMS plugin/theme updates (WordPress, Joomla) and ASP.NET
+  temporary compilation write these legitimately; ASP.NET temp files are
+  excluded. Expect hits if you update the CMS during the competition.
+
+condition: >
+  create_file and
+  ps.name imatches ccdc_web_server_processes and
+  file.extension iin
+            (
+              '.aspx', '.asp', '.ashx', '.asmx', '.ascx', '.cshtml', '.php', '.phtml',
+              '.php5', '.jsp', '.jspx', '.war', '.cfm', '.exe', '.dll', '.ps1',
+              '.bat', '.cmd', '.vbs', '.hta', '.js'
+            ) and
+  file.path not imatches
+            (
+              '?:\\Windows\\Microsoft.NET\\Framework*\\*\\Temporary ASP.NET Files\\*',
+              '?:\\Windows\\Temp\\*\\Temporary ASP.NET Files\\*'
+            )
+
+output: >
+  Web server process %ps.exe wrote %file.path
+severity: high
+
+min-engine-version: 3.0.0

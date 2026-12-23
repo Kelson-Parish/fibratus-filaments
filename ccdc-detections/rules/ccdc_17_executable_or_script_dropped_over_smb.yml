@@ -1,0 +1,41 @@
+name: CCDC - Executable or script written by a remote SMB client
+id: da86a947-9e2b-4584-8df2-a486ab5b21d2
+version: 1.0.0
+description: |
+  Detects the SMB server (System process) creating an executable, DLL, driver,
+  script or web-shell-type file, i.e. a remote host copied tooling onto this
+  box through C$ / ADMIN$ / a file share. PsExec, Impacket psexec/smbexec and
+  most manual lateral movement start this way.
+labels:
+  tactic.id: TA0008
+  tactic.name: Lateral Movement
+  tactic.ref: https://attack.mitre.org/tactics/TA0008/
+  technique.id: T1570
+  technique.name: Lateral Tool Transfer
+  technique.ref: https://attack.mitre.org/techniques/T1570/
+tags:
+  - ccdc
+  - lateral-movement
+notes: |
+  CCDC behavior 17. Copying installers to a share on purpose also triggers.
+  The stock rule "Execution of a file transferred over SMB" covers the
+  follow-on execution; this one alerts at the drop.
+
+condition: >
+  create_file and
+  evt.pid = 4 and
+  (
+    file.is_exec or
+    file.is_dll or
+    file.extension iin
+            (
+              '.exe', '.dll', '.sys', '.scr', '.ps1', '.bat', '.cmd', '.vbs', '.js',
+              '.hta', '.msi', '.aspx', '.ashx', '.php', '.jsp'
+            )
+  )
+
+output: >
+  Remote SMB client wrote %file.path
+severity: high
+
+min-engine-version: 3.0.0

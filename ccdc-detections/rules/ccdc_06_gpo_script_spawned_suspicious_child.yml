@@ -1,0 +1,39 @@
+name: CCDC - Group Policy script launched suspicious process
+id: 54bcdb43-a9cd-48a0-b246-c09facad952f
+version: 1.0.0
+description: |
+  Detects the Group Policy script host (gpscript.exe) launching a script
+  interpreter, LOLBin or a binary from a user-writable path. This is the
+  execution half of a malicious startup/logon script pushed through a GPO.
+labels:
+  tactic.id: TA0004
+  tactic.name: Privilege Escalation
+  tactic.ref: https://attack.mitre.org/tactics/TA0004/
+  technique.id: T1484
+  technique.name: Domain or Tenant Policy Modification
+  technique.ref: https://attack.mitre.org/techniques/T1484/
+  subtechnique.id: T1484.001
+  subtechnique.name: Group Policy Modification
+  subtechnique.ref: https://attack.mitre.org/techniques/T1484/001/
+tags:
+  - ccdc
+  - gpo-abuse
+notes: |
+  CCDC behavior 6. Deploy on all domain members. If your environment already
+  uses legitimate startup scripts, exclude them by command line. GPO immediate
+  scheduled tasks run through the Task Scheduler instead (see behavior 19).
+
+condition: >
+  spawn_process and
+  ps.parent.name ~= 'gpscript.exe' and
+  (
+    ps.name iin ccdc_script_hosts or
+    ps.name iin ccdc_lolbins or
+    ps.exe imatches ccdc_writable_paths
+  )
+
+output: >
+  gpscript.exe launched %ps.exe with command line %ps.cmdline
+severity: high
+
+min-engine-version: 3.0.0

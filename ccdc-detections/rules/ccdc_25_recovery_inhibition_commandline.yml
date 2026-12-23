@@ -1,0 +1,44 @@
+name: CCDC - Backup and recovery inhibition
+id: 9fc91014-800c-44b7-adf5-634c70d0a2b8
+version: 1.0.0
+description: |
+  Detects the standard pre-encryption steps of ransomware: deleting or
+  shrinking volume shadow copies, deleting Windows backup catalogs, disabling
+  Windows recovery / boot error recovery, and wiping free space.
+labels:
+  tactic.id: TA0040
+  tactic.name: Impact
+  tactic.ref: https://attack.mitre.org/tactics/TA0040/
+  technique.id: T1490
+  technique.name: Inhibit System Recovery
+  technique.ref: https://attack.mitre.org/techniques/T1490/
+tags:
+  - ccdc
+  - ransomware
+notes: |
+  CCDC behavior 25. Very low noise. Strong `action: kill` candidate.
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*vssadmin*delete*shadows*',
+              '*vssadmin*resize*shadowstorage*',
+              '*shadowcopy*delete*',
+              '*Win32_ShadowCopy*Delete*',
+              '*Win32_ShadowCopy*Remove-*',
+              '*wbadmin*delete*catalog*',
+              '*wbadmin*delete*systemstatebackup*',
+              '*wbadmin*delete*backup*',
+              '*bcdedit*recoveryenabled*no*',
+              '*bcdedit*bootstatuspolicy*ignoreallfailures*',
+              '*reagentc*/disable*',
+              '*cipher*/w:*',
+              '*diskshadow*delete shadows*'
+            )
+
+output: >
+  Recovery inhibition: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: critical
+
+min-engine-version: 3.0.0

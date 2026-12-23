@@ -1,0 +1,65 @@
+name: CCDC - Service configured with suspicious command
+id: 1fe1c299-e9b3-4392-990f-08ab82a5fd56
+version: 1.0.0
+description: |
+  Detects a service ImagePath being set (sc create / sc config binPath= /
+  New-Service / direct registry write / remote SCM) to a command interpreter,
+  LOLBin, encoded command, URL, loopback admin share or a binary in a
+  user-writable directory. Catches PsExec-style and smbexec service creation
+  as well as service hijacking for persistence.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1543
+  technique.name: Create or Modify System Process
+  technique.ref: https://attack.mitre.org/techniques/T1543/
+  subtechnique.id: T1543.003
+  subtechnique.name: Windows Service
+  subtechnique.ref: https://attack.mitre.org/techniques/T1543/003/
+tags:
+  - ccdc
+  - service-persistence
+notes: |
+  CCDC behavior 18. Defender platform updates rewrite the WinDefend ImagePath
+  under ProgramData and are excluded.
+
+condition: >
+  set_value and
+  registry.path imatches 'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\*\\ImagePath' and
+  registry.data imatches
+            (
+              '*cmd*/c*',
+              '*cmd*/k*',
+              '*%COMSPEC%*',
+              '*powershell*',
+              '*pwsh*',
+              '*mshta*',
+              '*rundll32*',
+              '*regsvr32*',
+              '*wscript*',
+              '*cscript*',
+              '*certutil*',
+              '*bitsadmin*',
+              '* -enc*',
+              '*http://*',
+              '*https://*',
+              '*\\\\127.0.0.1\\*',
+              '*\\\\localhost\\*',
+              '*\\Users\\*',
+              '*\\AppData\\*',
+              '*\\Temp\\*',
+              '*\\ProgramData\\*',
+              '*\\PerfLogs\\*',
+              '*\\Windows\\Tasks\\*'
+            ) and
+  registry.data not imatches
+            (
+              '*\\ProgramData\\Microsoft\\Windows Defender\\*'
+            )
+
+output: >
+  Service %registry.path set to %registry.data by %ps.exe
+severity: high
+
+min-engine-version: 3.0.0

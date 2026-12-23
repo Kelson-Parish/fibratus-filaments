@@ -1,0 +1,42 @@
+name: CCDC - Kerberos traffic from unusual process
+id: ff14cd90-c008-49ba-bb00-2927035ed80e
+version: 1.0.0
+description: |
+  Detects a process other than LSASS opening a TCP connection to a Kerberos
+  KDC (port 88). Windows routes legitimate Kerberos through LSASS, so tools
+  that talk to the KDC directly (Rubeus asktgt/asreproast/brute, Impacket
+  GetNPUsers/GetUserSPNs/getTGT run on Windows, kerbrute) stand out.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1558
+  technique.name: Steal or Forge Kerberos Tickets
+  technique.ref: https://attack.mitre.org/techniques/T1558/
+tags:
+  - ccdc
+  - kerberoasting
+  - as-rep-roasting
+  - golden-silver-ticket
+  - delegation-abuse
+notes: |
+  CCDC behaviors 1, 2, 3, 13. Partial coverage only: Rubeus kerberoast uses
+  LSASS/SSPI and will NOT trip this. Real Kerberoasting / AS-REP / forged
+  ticket detection needs DC Security events 4768/4769 (RC4 0x17 encryption,
+  many SPNs from one account), which Fibratus does not collect.
+  On a DC, LSASS is the KDC and is excluded already.
+
+condition: >
+  connect_socket and
+  net.dport = 88 and
+  evt.pid != 4 and
+  ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\lsass.exe'
+            )
+
+output: >
+  %ps.exe (pid %ps.pid, user %ps.username) connected directly to Kerberos KDC %net.dip:%net.dport
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,49 @@
+name: CCDC - File renames followed by ransom-note creation
+id: c04a9d37-33dd-473a-959e-54beaeccaf2a
+version: 1.0.0
+description: |
+  Detects a process running from a writable path, an unsigned binary, or a
+  script host renaming a file and then, within two minutes, creating a file
+  whose name looks like a ransom note (README / DECRYPT / RESTORE / HOW_TO /
+  YOUR_FILES ...).
+labels:
+  tactic.id: TA0040
+  tactic.name: Impact
+  tactic.ref: https://attack.mitre.org/tactics/TA0040/
+  technique.id: T1486
+  technique.name: Data Encrypted for Impact
+  technique.ref: https://attack.mitre.org/techniques/T1486/
+tags:
+  - ccdc
+  - ransomware
+notes: |
+  CCDC behavior 25. PARTIAL. Fibratus rules can't count, so "many files
+  changed quickly" is measured by the ccdc_hunt filament. Encryption done
+  remotely over SMB appears as the System process and is also left to the
+  filament.
+
+condition: >
+  sequence
+  maxspan 2m
+    |rename_file and
+     (
+       ps.exe imatches ccdc_writable_paths or
+       ps.signature.exists = false or
+       ps.name iin ccdc_script_hosts
+     )
+    | by ps.uuid
+    |create_new_file and
+     file.name imatches
+            (
+              '*README*.txt', '*README*.html', '*README*.hta',
+              '*DECRYPT*', '*RESTORE*FILES*', '*RECOVER*FILES*', '*HOW_TO*',
+              '*HOW-TO*', '*RANSOM*', '*YOUR_FILES*', '*FILES_ENCRYPTED*',
+              '*_INSTRUCTIONS*', '*!!!*'
+            )
+    | by ps.uuid
+
+output: >
+  %2.ps.exe renamed files and created ransom-note-like %2.file.path
+severity: critical
+
+min-engine-version: 3.0.0

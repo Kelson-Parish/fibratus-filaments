@@ -1,0 +1,56 @@
+name: CCDC - Thread context modified right after spawning common hollowing target
+id: 54ca5b32-1881-4ae6-a157-bda02c546704
+version: 1.0.0
+description: |
+  Detects the process-hollowing pattern: a process spawns a commonly abused
+  host process (svchost, rundll32, dllhost, RegAsm, MSBuild, notepad, ...) and
+  within a minute calls SetThreadContext, which hollowing uses to redirect the
+  suspended child's entry point to injected code.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1055
+  technique.name: Process Injection
+  technique.ref: https://attack.mitre.org/techniques/T1055/
+  subtechnique.id: T1055.012
+  subtechnique.name: Process Hollowing
+  subtechnique.ref: https://attack.mitre.org/techniques/T1055/012/
+tags:
+  - ccdc
+  - process-injection
+notes: |
+  CCDC behavior 9. Debuggers and Defender legitimately set thread context and
+  are excluded. Complements the stock "Process execution from hollowed memory
+  section" and "Potential thread execution hijacking" rules.
+
+condition: >
+  sequence
+  maxspan 1m
+    |spawn_process and
+     ps.name iin
+            (
+              'svchost.exe', 'rundll32.exe', 'dllhost.exe', 'notepad.exe', 'explorer.exe',
+              'regasm.exe', 'regsvcs.exe', 'installutil.exe', 'msbuild.exe', 'vbc.exe',
+              'applaunch.exe', 'werfault.exe', 'wermgr.exe', 'searchprotocolhost.exe',
+              'calc.exe', 'aspnet_compiler.exe', 'colorcpl.exe', 'mstsc.exe',
+              'gpupdate.exe', 'cmd.exe', 'conhost.exe', 'charmap.exe'
+            ) and
+     ps.parent.name not iin ('services.exe', 'svchost.exe', 'wininit.exe', 'smss.exe', 'userinit.exe')
+    | by ps.parent.uuid
+    |set_thread_context and
+     ps.exe not imatches
+            (
+              '?:\\ProgramData\\Microsoft\\Windows Defender\\*\\MsMpEng.exe',
+              '?:\\Program Files\\Windows Kits\\*\\Debuggers\\*',
+              '?:\\Program Files (x86)\\Windows Kits\\*\\Debuggers\\*',
+              '?:\\Program Files\\Microsoft Visual Studio\\*',
+              '?:\\Program Files (x86)\\Microsoft Visual Studio\\*'
+            )
+    | by ps.uuid
+
+output: >
+  %2.ps.exe set a thread context shortly after spawning %1.ps.exe (possible process hollowing)
+severity: high
+
+min-engine-version: 3.0.0

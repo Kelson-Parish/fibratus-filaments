@@ -1,0 +1,50 @@
+name: CCDC - RDP session hijack or RDP access settings changed
+id: 0d4e6c0f-0048-4b5b-b624-5bb587f0e6ef
+version: 1.0.0
+description: |
+  Detects tscon.exe running as SYSTEM (RDP session hijacking without a
+  password) and registry changes that open the box up to RDP lateral
+  movement: enabling RDP, changing the RDP port, disabling NLA, enabling
+  session shadowing without consent, and enabling Restricted Admin mode
+  (pass-the-hash over RDP).
+labels:
+  tactic.id: TA0008
+  tactic.name: Lateral Movement
+  tactic.ref: https://attack.mitre.org/tactics/TA0008/
+  technique.id: T1021
+  technique.name: Remote Services
+  technique.ref: https://attack.mitre.org/techniques/T1021/
+  subtechnique.id: T1021.001
+  subtechnique.name: Remote Desktop Protocol
+  subtechnique.ref: https://attack.mitre.org/techniques/T1021/001/
+tags:
+  - ccdc
+  - lateral-movement
+notes: |
+  CCDC behavior 17. Turning RDP on yourself via System Properties also writes
+  fDenyTSConnections and will alert.
+
+condition: >
+  (
+    spawn_process and
+    ps.name ~= 'tscon.exe' and
+    ps.sid = 'S-1-5-18'
+  ) or
+  (
+    set_value and
+    registry.path imatches
+            (
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Terminal Server\\fDenyTSConnections',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Terminal Server\\WinStations\\RDP-Tcp\\PortNumber',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Terminal Server\\WinStations\\RDP-Tcp\\UserAuthentication',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\\Shadow',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\\fDenyTSConnections',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Lsa\\DisableRestrictedAdmin'
+            )
+  )
+
+output: >
+  RDP hijack/settings change by %ps.exe (cmdline %ps.cmdline, registry %registry.path = %registry.data)
+severity: high
+
+min-engine-version: 3.0.0

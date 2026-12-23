@@ -1,0 +1,53 @@
+name: CCDC - NTDS.dit accessed or copied by unexpected process
+id: 6de4ccb9-bddb-496e-acf0-4c4b169e53d1
+version: 1.0.0
+description: |
+  Detects a process other than LSASS / Defender / Windows backup opening the
+  live or shadow-copy NTDS.dit, and the creation of any file named ntds.dit
+  outside the NTDS directory (ntdsutil IFM, esentutl /vss, raw copy tools).
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1003
+  technique.name: OS Credential Dumping
+  technique.ref: https://attack.mitre.org/techniques/T1003/
+  subtechnique.id: T1003.003
+  subtechnique.name: NTDS
+  subtechnique.ref: https://attack.mitre.org/techniques/T1003/003/
+tags:
+  - ccdc
+  - ntds-hive-theft
+notes: |
+  CCDC behavior 7. Deploy on domain controllers. If your NTDS database is not
+  in C:\Windows\NTDS, add its path. Overlaps the stock rule "Suspicious access
+  to Active Directory domain database"; this version also catches copies.
+
+condition: >
+  (open_file or create_file) and
+  (
+    (
+      file.path imatches
+            (
+              '?:\\Windows\\NTDS\\ntds.dit',
+              '\\Device\\HarddiskVolumeShadowCopy*\\Windows\\NTDS\\ntds.dit'
+            ) and
+      ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\lsass.exe',
+              '?:\\Windows\\System32\\wbengine.exe',
+              '?:\\Windows\\System32\\VSSVC.exe',
+              '?:\\ProgramData\\Microsoft\\Windows Defender\\*\\MsMpEng.exe'
+            )
+    ) or
+    (
+      file.name ~= 'ntds.dit' and
+      file.path not imatches '?:\\Windows\\NTDS\\*'
+    )
+  )
+
+output: >
+  NTDS database %file.path touched by %ps.exe (cmdline %ps.cmdline, user %ps.username)
+severity: critical
+
+min-engine-version: 3.0.0

@@ -1,0 +1,45 @@
+name: CCDC - Service ImagePath written by process other than SCM
+id: c8426ea4-d6c6-4089-98c8-e842fe63c19f
+version: 1.0.0
+description: |
+  Detects a service ImagePath value being written by a process other than the
+  Service Control Manager or the Windows installer/servicing stack. Writing
+  the service key directly bypasses the SCM API (and its 7045 event), a
+  common stealthy persistence trick.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1543
+  technique.name: Create or Modify System Process
+  technique.ref: https://attack.mitre.org/techniques/T1543/
+  subtechnique.id: T1543.003
+  subtechnique.name: Windows Service
+  subtechnique.ref: https://attack.mitre.org/techniques/T1543/003/
+tags:
+  - ccdc
+  - service-persistence
+notes: |
+  CCDC behavior 18. Some vendor installers write service keys directly; add
+  their binaries to the exclusion list.
+
+condition: >
+  set_value and
+  registry.path imatches 'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\*\\ImagePath' and
+  ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\services.exe',
+              '?:\\Windows\\System32\\msiexec.exe',
+              '?:\\Windows\\SysWOW64\\msiexec.exe',
+              '?:\\Windows\\System32\\drvinst.exe',
+              '?:\\Windows\\System32\\svchost.exe',
+              '?:\\Windows\\servicing\\TrustedInstaller.exe',
+              '?:\\Windows\\WinSxS\\*\\TiWorker.exe',
+              '?:\\ProgramData\\Microsoft\\Windows Defender\\*\\MsMpEng.exe'
+            )
+
+output: >
+  %ps.exe wrote service %registry.path = %registry.data directly to the registry
+severity: high
+
+min-engine-version: 3.0.0

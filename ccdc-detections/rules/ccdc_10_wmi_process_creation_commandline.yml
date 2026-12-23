@@ -1,0 +1,38 @@
+name: CCDC - Process creation via WMI command line
+id: 61fd10b0-3927-4d52-97f5-967d78f2aa4a
+version: 1.0.0
+description: |
+  Detects WMI used to start processes locally or on remote hosts from the
+  command line: wmic process call create (optionally with /node:),
+  Invoke-WmiMethod / Invoke-CimMethod against Win32_Process, and wmiexec.
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1047
+  technique.name: Windows Management Instrumentation
+  technique.ref: https://attack.mitre.org/techniques/T1047/
+tags:
+  - ccdc
+  - wmi
+  - lateral-movement
+notes: |
+  CCDC behavior 10 (also 17). This is the source-host side of WMI lateral
+  movement; the WmiPrvSE child rule is the target-host side.
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*wmic*process*call*create*',
+              '*Invoke-WmiMethod*Win32_Process*',
+              '*Invoke-CimMethod*Win32_Process*',
+              '*Win32_Process*Create*-ComputerName*',
+              '*wmiexec*'
+            )
+
+output: >
+  WMI process creation command: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: medium
+
+min-engine-version: 3.0.0

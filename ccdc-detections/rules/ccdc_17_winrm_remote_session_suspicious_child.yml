@@ -1,0 +1,39 @@
+name: CCDC - WinRM remote session spawned suspicious process
+id: f39eb1e0-a670-4e02-9d7f-b15f11469ec4
+version: 1.0.0
+description: |
+  Detects the WinRM plugin host (wsmprovhost.exe), which runs PowerShell
+  Remoting and Evil-WinRM sessions, launching shells, LOLBins, discovery
+  tools or binaries from writable paths.
+labels:
+  tactic.id: TA0008
+  tactic.name: Lateral Movement
+  tactic.ref: https://attack.mitre.org/tactics/TA0008/
+  technique.id: T1021
+  technique.name: Remote Services
+  technique.ref: https://attack.mitre.org/techniques/T1021/
+  subtechnique.id: T1021.006
+  subtechnique.name: Windows Remote Management
+  subtechnique.ref: https://attack.mitre.org/techniques/T1021/006/
+tags:
+  - ccdc
+  - lateral-movement
+notes: |
+  CCDC behavior 17. If your own team administers boxes with Enter-PSSession,
+  native commands you run there trigger this too. Check %ps.username.
+
+condition: >
+  spawn_process and
+  ps.parent.name ~= 'wsmprovhost.exe' and
+  (
+    ps.name iin ccdc_script_hosts or
+    ps.name iin ccdc_lolbins or
+    ps.name iin ccdc_recon_tools or
+    ps.exe imatches ccdc_writable_paths
+  )
+
+output: >
+  WinRM session (user %ps.username) launched %ps.exe: %ps.cmdline
+severity: medium
+
+min-engine-version: 3.0.0

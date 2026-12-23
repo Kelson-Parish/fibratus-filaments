@@ -1,0 +1,56 @@
+name: CCDC - Data exfiltration tool or upload command
+id: 1ffd55e6-bc2d-4579-8d85-620434332f3d
+version: 1.0.0
+description: |
+  Detects command lines that upload or sync data off the host: rclone,
+  curl upload flags, PowerShell PUT/POST with -InFile, ftp scripts, scp/pscp,
+  WinSCP scripting, MEGAcmd, bitsadmin uploads and mail-with-attachment.
+labels:
+  tactic.id: TA0010
+  tactic.name: Exfiltration
+  tactic.ref: https://attack.mitre.org/tactics/TA0010/
+  technique.id: T1048
+  technique.name: Exfiltration Over Alternative Protocol
+  technique.ref: https://attack.mitre.org/techniques/T1048/
+tags:
+  - ccdc
+  - data-theft
+notes: |
+  CCDC behavior 28. PARTIAL. Byte VOLUME per process can't be summed in a
+  rule; the ccdc_hunt filament tracks outbound bytes per process.
+  Exfil over an existing C2 channel shows no command line at all.
+
+condition: >
+  spawn_process and
+  (
+    ps.pe.file.name iin ('rclone.exe', 'MEGAcmdShell.exe', 'pscp.exe', 'WinSCP.exe') or
+    ps.cmdline imatches
+            (
+              '*rclone*copy*',
+              '*rclone*sync*',
+              '*rclone*config*',
+              '*curl*-T *',
+              '*curl*--upload-file*',
+              '*curl*-F *@*',
+              '*curl*--data-binary*@*',
+              '*-Method*Put*-InFile*',
+              '*-Method*Post*-InFile*',
+              '*-InFile*-Method*P*',
+              '*UploadFile(*',
+              '*UploadData(*',
+              '*ftp*-s:*',
+              '*scp *@*:*',
+              '*pscp*',
+              '*winscp*/script*',
+              '*winscp*put *',
+              '*mega-put*',
+              '*bitsadmin*/upload*',
+              '*Send-MailMessage*-Attachments*'
+            )
+  )
+
+output: >
+  Possible exfiltration: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

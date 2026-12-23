@@ -1,0 +1,55 @@
+name: CCDC - Firewall, logging or security service disabled via registry
+id: 4d18e799-e4a5-48ab-baf6-ca56a6e4a121
+version: 1.0.0
+description: |
+  Detects registry writes that turn off the Windows Firewall, add firewall
+  rules outside the firewall service, disable security / logging services
+  (Start value), disable event log channels or autologger sessions, or set
+  Defender policy switches.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1562
+  technique.name: Impair Defenses
+  technique.ref: https://attack.mitre.org/techniques/T1562/
+tags:
+  - ccdc
+  - defense-evasion
+notes: |
+  CCDC behavior 26. Firewall rules created through netsh / the GUI are written
+  by the firewall service (svchost), so the FirewallRules branch excludes it
+  and only flags direct registry injection. Turning the firewall OFF is
+  flagged no matter who writes it. Stock rules already cover Defender
+  tampering keys in more depth.
+
+condition: >
+  set_value and
+  (
+    registry.path imatches
+            (
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\*Profile\\EnableFirewall',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\*Profile\\EnableFirewall',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\EventLog\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\WinDefend\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\Sense\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\Sysmon*\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\Fibratus\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\MpsSvc\\Start',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\WMI\\Autologger\\EventLog-*\\Enabled',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\WMI\\Autologger\\EventLog-*\\Start',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\*\\Enabled',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\DisableAntiSpyware',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection\\*'
+            ) or
+    (
+      registry.path imatches 'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\FirewallRules\\*' and
+      ps.exe not imatches '?:\\Windows\\System32\\svchost.exe'
+    )
+  )
+
+output: >
+  %registry.path set to %registry.data by %ps.exe (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

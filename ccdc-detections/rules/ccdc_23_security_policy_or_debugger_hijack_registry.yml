@@ -1,0 +1,54 @@
+name: CCDC - Security policy weakened or execution hijack set in registry
+id: 27fc6258-58fe-4fd7-b248-a38c51224ca7
+version: 1.0.0
+description: |
+  Detects registry writes that weaken privilege boundaries or hijack
+  privileged execution: UAC settings (EnableLUA, LocalAccountTokenFilterPolicy,
+  ConsentPromptBehaviorAdmin, FilterAdministratorToken), WDigest cleartext
+  credential caching, LSA protection / LM settings, Image File Execution
+  Options debuggers (sticky-keys / utilman backdoor), SilentProcessExit
+  monitors and the DNS Server plugin DLL (DnsAdmins).
+labels:
+  tactic.id: TA0004
+  tactic.name: Privilege Escalation
+  tactic.ref: https://attack.mitre.org/tactics/TA0004/
+  technique.id: T1546
+  technique.name: Event Triggered Execution
+  technique.ref: https://attack.mitre.org/techniques/T1546/
+  subtechnique.id: T1546.012
+  subtechnique.name: Image File Execution Options Injection
+  subtechnique.ref: https://attack.mitre.org/techniques/T1546/012/
+tags:
+  - ccdc
+  - privilege-escalation
+  - defense-evasion
+notes: |
+  CCDC behavior 23 (also 26). Group Policy refreshes re-write some of these
+  values and are excluded via the gpsvc service host. Writes made through
+  Remote Registry show as svchost and are kept on purpose. Your own
+  hardening (e.g. setting RunAsPPL=1) will alert once; confirm it.
+
+condition: >
+  set_value and
+  registry.path imatches
+            (
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\LocalAccountTokenFilterPolicy',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\ConsentPromptBehaviorAdmin',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\FilterAdministratorToken',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\SecurityProviders\\WDigest\\UseLogonCredential',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Lsa\\RunAsPPL',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Lsa\\LmCompatibilityLevel',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Control\\Lsa\\NoLMHash',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\*\\Debugger',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\*\\Debugger',
+              'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\*\\MonitorProcess',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\DNS\\Parameters\\ServerLevelPluginDll'
+            ) and
+  not (ps.name ~= 'svchost.exe' and ps.cmdline imatches ('*GPSvcGroup*', '*-s gpsvc*'))
+
+output: >
+  %registry.path set to %registry.data by %ps.exe (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

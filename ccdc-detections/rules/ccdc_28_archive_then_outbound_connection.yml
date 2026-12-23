@@ -1,0 +1,38 @@
+name: CCDC - Archive created then outbound connection by same process
+id: 1c0a27ab-30ed-48cc-9c22-1aebd6026885
+version: 1.0.0
+description: |
+  Detects a script host, unsigned binary or writable-path binary that writes
+  an archive and then, within 10 minutes, opens an outbound connection to a
+  non-team address. This is the collect, compress, upload pattern.
+labels:
+  tactic.id: TA0010
+  tactic.name: Exfiltration
+  tactic.ref: https://attack.mitre.org/tactics/TA0010/
+  technique.id: T1041
+  technique.name: Exfiltration Over C2 Channel
+  technique.ref: https://attack.mitre.org/techniques/T1041/
+tags:
+  - ccdc
+  - data-theft
+notes: |
+  CCDC behavior 28. Depends on the ccdc_remote_dip macro being configured.
+
+condition: >
+  sequence
+  maxspan 10m
+    |create_file and
+     file.extension iin ('.zip', '.7z', '.rar', '.cab', '.tar', '.gz', '.tgz') and
+     (
+       ps.name iin ccdc_script_hosts or
+       ps.exe imatches ccdc_writable_paths or
+       ps.signature.exists = false
+     )
+    | by ps.uuid
+    |connect_socket and ccdc_remote_dip| by ps.uuid
+
+output: >
+  %1.ps.exe created %1.file.path and then connected to %2.net.dip:%2.net.dport
+severity: high
+
+min-engine-version: 3.0.0

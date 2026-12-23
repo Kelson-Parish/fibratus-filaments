@@ -1,0 +1,47 @@
+name: CCDC - Remote thread created by suspicious process
+id: 1a09a7af-066d-4a47-80a8-a7b7eee37e9e
+version: 1.0.0
+description: |
+  Detects a thread being created inside another process by an unsigned or
+  untrusted binary, a binary running from a user-writable path, a script
+  interpreter, or a proxy-execution LOLBin. Classic CreateRemoteThread /
+  NtCreateThreadEx injection.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1055
+  technique.name: Process Injection
+  technique.ref: https://attack.mitre.org/techniques/T1055/
+tags:
+  - ccdc
+  - process-injection
+notes: |
+  CCDC behavior 9. Good candidate for `action: kill` once you have seen it run
+  quietly for a while. The stock ruleset has much deeper injection coverage
+  (unbacked memory, hollowing, APC, thread hijacking); load it too.
+
+condition: >
+  create_remote_thread and
+  (
+    ps.signature.exists = false or
+    ps.signature.trusted = false or
+    ps.exe imatches ccdc_writable_paths or
+    ps.name iin ccdc_script_hosts or
+    ps.name iin
+            (
+              'rundll32.exe', 'regsvr32.exe', 'msbuild.exe', 'installutil.exe',
+              'regasm.exe', 'regsvcs.exe', 'mavinject.exe', 'msiexec.exe'
+            )
+  ) and
+  ps.exe not imatches
+            (
+              '?:\\Program Files\\*',
+              '?:\\Program Files (x86)\\*'
+            )
+
+output: >
+  %ps.exe (pid %ps.pid) created a remote thread in %evt.arg[exe] (pid %thread.pid)
+severity: high
+
+min-engine-version: 3.0.0

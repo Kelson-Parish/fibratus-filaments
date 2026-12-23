@@ -1,0 +1,43 @@
+name: CCDC - Renamed Windows utility or accessibility binary replaced
+id: f84f9c7d-33c7-451c-be42-7b46eb4143d5
+version: 1.0.0
+description: |
+  Detects a process whose PE original file name is a well-known Windows or
+  admin utility but whose on-disk name is different, e.g. cmd.exe copied to
+  sethc.exe/utilman.exe (sticky-keys backdoor), or powershell/rundll32/
+  certutil copied and renamed to dodge name-based detections.
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1036
+  technique.name: Masquerading
+  technique.ref: https://attack.mitre.org/techniques/T1036/
+  subtechnique.id: T1036.003
+  subtechnique.name: Rename Legitimate Utilities
+  subtechnique.ref: https://attack.mitre.org/techniques/T1036/003/
+tags:
+  - ccdc
+  - lotl
+  - persistence
+notes: |
+  CCDC behavior 21 (also accessibility-feature persistence). Very low noise.
+  Good candidate for `action: kill`.
+
+condition: >
+  spawn_process and
+  ps.pe.file.name iin
+            (
+              'cmd.exe', 'powershell.exe', 'rundll32.exe', 'regsvr32.exe', 'certutil.exe',
+              'mshta.exe', 'wmic.exe', 'cscript.exe', 'wscript.exe', 'bitsadmin.exe',
+              'msbuild.exe', 'installutil.exe', 'regasm.exe', 'net.exe', 'net1.exe',
+              'reg.exe', 'sc.exe', 'schtasks.exe', 'whoami.exe', 'nltest.exe',
+              'wevtutil.exe', 'vssadmin.exe', 'bcdedit.exe', 'netsh.exe', 'mimikatz.exe'
+            ) and
+  lower(ps.name) != lower(ps.pe.file.name)
+
+output: >
+  %ps.exe is a renamed copy of %ps.pe.file.name (parent %ps.parent.exe)
+severity: critical
+
+min-engine-version: 3.0.0

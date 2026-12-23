@@ -1,0 +1,50 @@
+name: CCDC - Service Control Manager launched suspicious process
+id: 8f8014a5-3093-49d1-b3e4-784840457ebf
+version: 1.0.0
+description: |
+  Detects services.exe directly starting a command interpreter, LOLBin, a
+  binary from a writable path, a remote-exec service (PSEXESVC, PAExec,
+  RemCom, CSExec), or an unsigned executable placed directly in C:\Windows
+  (where Impacket psexec drops its random-named service binary).
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  tactic.ref: https://attack.mitre.org/tactics/TA0002/
+  technique.id: T1569
+  technique.name: System Services
+  technique.ref: https://attack.mitre.org/techniques/T1569/
+  subtechnique.id: T1569.002
+  subtechnique.name: Service Execution
+  subtechnique.ref: https://attack.mitre.org/techniques/T1569/002/
+tags:
+  - ccdc
+  - service-persistence
+  - lateral-movement
+notes: |
+  CCDC behaviors 18 and 17. Legitimate services almost never run cmd.exe or
+  powershell.exe as the service binary. Good candidate for `action: kill`.
+
+condition: >
+  spawn_process and
+  ps.parent.name ~= 'services.exe' and
+  (
+    ps.name iin ccdc_script_hosts or
+    ps.name iin
+            (
+              'rundll32.exe', 'regsvr32.exe', 'mshta.exe', 'certutil.exe', 'bitsadmin.exe',
+              'msbuild.exe', 'installutil.exe', 'wmic.exe'
+            ) or
+    ps.name imatches ('PSEXESVC*.exe', 'PAExec*.exe', 'RemComSvc*.exe', 'csexecsvc*.exe') or
+    ps.exe imatches ccdc_writable_paths or
+    (
+      ps.exe imatches '?:\\Windows\\*' and
+      ps.exe not imatches '?:\\Windows\\*\\*' and
+      (ps.signature.exists = false or ps.signature.trusted = false)
+    )
+  )
+
+output: >
+  services.exe launched %ps.exe: %ps.cmdline (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

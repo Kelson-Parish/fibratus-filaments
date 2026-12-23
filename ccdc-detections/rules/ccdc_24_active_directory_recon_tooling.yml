@@ -1,0 +1,62 @@
+name: CCDC - Active Directory and network share reconnaissance tooling
+id: ec7fe605-c854-4672-a050-eb000ae43d1c
+version: 1.0.0
+description: |
+  Detects high-signal domain / share discovery: SharpHound / BloodHound
+  collection, AdFind, PowerView domain and share enumeration, nltest trust
+  and DC listing, and queries for privileged groups.
+labels:
+  tactic.id: TA0007
+  tactic.name: Discovery
+  tactic.ref: https://attack.mitre.org/tactics/TA0007/
+  technique.id: T1087
+  technique.name: Account Discovery
+  technique.ref: https://attack.mitre.org/techniques/T1087/
+  subtechnique.id: T1087.002
+  subtechnique.name: Domain Account
+  subtechnique.ref: https://attack.mitre.org/techniques/T1087/002/
+tags:
+  - ccdc
+  - discovery
+notes: |
+  CCDC behavior 24. PARTIAL. Fibratus rules cannot count events, so a "burst"
+  of ordinary commands (whoami, ipconfig, net user) can't be thresholded
+  here. The ccdc_hunt filament counts distinct discovery tools per parent
+  process. This rule only flags commands that are rarely benign on their own.
+
+condition: >
+  spawn_process and
+  (
+    ps.pe.file.name iin ('SharpHound.exe', 'AdFind.exe') or
+    ps.cmdline imatches
+            (
+              '*SharpHound*',
+              '*BloodHound*',
+              '*-CollectionMethod*',
+              '*adfind*',
+              '*Invoke-ShareFinder*',
+              '*Find-LocalAdminAccess*',
+              '*Find-InterestingDomainShareFile*',
+              '*Get-DomainComputer*',
+              '*Get-NetComputer*',
+              '*Get-DomainGroupMember*',
+              '*Get-NetSession*',
+              '*Get-NetLoggedon*',
+              '*Invoke-UserHunter*',
+              '*nltest*/domain_trusts*',
+              '*nltest*/dclist*',
+              '*nltest*/dsgetdc*',
+              '*net* group*domain admins*',
+              '*net* group*enterprise admins*',
+              '*net* localgroup*administrators*/domain*',
+              '*dsquery*',
+              '*Get-ADComputer*-Filter*',
+              '*Get-ADGroupMember*admins*'
+            )
+  )
+
+output: >
+  AD reconnaissance: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: medium
+
+min-engine-version: 3.0.0

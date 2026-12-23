@@ -1,0 +1,57 @@
+name: CCDC - Privileged account, group or AD permission change command
+id: 818b8fbf-5159-436b-a815-6b9e75af5b96
+version: 1.0.0
+description: |
+  Detects command lines that create accounts, add members to local or domain
+  groups, grant user rights, change security policy, set up resource-based
+  constrained delegation or SPNs on accounts, grant AD ACLs, or load a DNS
+  server plugin DLL (DnsAdmins escalation).
+labels:
+  tactic.id: TA0004
+  tactic.name: Privilege Escalation
+  tactic.ref: https://attack.mitre.org/tactics/TA0004/
+  technique.id: T1098
+  technique.name: Account Manipulation
+  technique.ref: https://attack.mitre.org/techniques/T1098/
+tags:
+  - ccdc
+  - privilege-escalation
+  - persistence
+notes: |
+  CCDC behavior 23. Fires on your own team's account work too (net user /add,
+  Add-ADGroupMember). Check %ps.username and the timeline. "net" also
+  launches net1.exe with the same arguments, so expect paired alerts.
+
+condition: >
+  spawn_process and
+  ps.cmdline imatches
+            (
+              '*net* localgroup*/add*',
+              '*net* group*/add*',
+              '*net* user*/add*',
+              '*net* user*/active:yes*',
+              '*Add-LocalGroupMember*',
+              '*New-LocalUser*',
+              '*Add-ADGroupMember*',
+              '*New-ADUser*',
+              '*Add-DomainGroupMember*',
+              '*Add-DomainObjectAcl*',
+              '*Set-DomainObject*',
+              '*Set-ADObject*msDS-AllowedToActOnBehalfOfOtherIdentity*',
+              '*msDS-AllowedToActOnBehalfOfOtherIdentity*',
+              '*PrincipalsAllowedToDelegateToAccount*',
+              '*Set-ADUser*-ServicePrincipalNames*',
+              '*Set-ADAccountControl*-DoesNotRequirePreAuth*',
+              '*dsadd*user*',
+              '*dsmod*group*-addmbr*',
+              '*dnscmd*/config*serverlevelplugindll*',
+              '*ntrights*+r*',
+              '*secedit*/configure*',
+              '*dsacls*/G*'
+            )
+
+output: >
+  Privilege-related change: %ps.cmdline (parent %ps.parent.exe, user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

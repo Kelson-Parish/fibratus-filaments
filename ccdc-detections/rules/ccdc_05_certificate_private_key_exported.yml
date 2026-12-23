@@ -1,0 +1,34 @@
+name: CCDC - Certificate with private key exported to file
+id: 1043010d-700e-4387-8842-f19374bac0e4
+version: 1.0.0
+description: |
+  Detects creation of PFX/P12 files (certificate plus private key) by a
+  process other than the certificate MMC snap-in. Attackers export or request
+  certificates to authenticate as other users (PKINIT, Schannel).
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1649
+  technique.name: Steal or Forge Authentication Certificates
+  technique.ref: https://attack.mitre.org/techniques/T1649/
+tags:
+  - ccdc
+  - adcs
+notes: |
+  CCDC behavior 5. Admins exporting a cert with certutil will also trigger;
+  that is intended during competition.
+
+condition: >
+  create_file and
+  file.extension iin ('.pfx', '.p12') and
+  ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\mmc.exe'
+            )
+
+output: >
+  Certificate/private key file %file.path written by %ps.exe (user %ps.username)
+severity: medium
+
+min-engine-version: 3.0.0

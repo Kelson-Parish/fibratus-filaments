@@ -1,0 +1,46 @@
+name: CCDC - Driver file dropped and then loaded
+id: 79643257-7d73-4d89-93f1-143d77164f2f
+version: 1.0.0
+description: |
+  Detects a .sys file written to disk by something other than the Windows
+  driver/servicing stack, followed by that same file being loaded as a kernel
+  driver within 10 minutes. This is how attackers install rootkits and BYOVD
+  drivers (sc create type= kernel, then sc start).
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1543
+  technique.name: Create or Modify System Process
+  technique.ref: https://attack.mitre.org/techniques/T1543/
+  subtechnique.id: T1543.003
+  subtechnique.name: Windows Service
+  subtechnique.ref: https://attack.mitre.org/techniques/T1543/003/
+tags:
+  - ccdc
+  - driver-abuse
+notes: |
+  CCDC behavior 12. Vendor installers (VPN, VM tools, AV) will trigger while
+  being installed; that's expected during a competition.
+
+condition: >
+  sequence
+  maxspan 10m
+    |create_file and
+     (file.extension ~= '.sys' or file.is_driver) and
+     ps.exe not imatches
+            (
+              '?:\\Windows\\System32\\drvinst.exe',
+              '?:\\Windows\\servicing\\TrustedInstaller.exe',
+              '?:\\Windows\\WinSxS\\*\\TiWorker.exe',
+              '?:\\Windows\\System32\\svchost.exe',
+              '?:\\ProgramData\\Microsoft\\Windows Defender\\*\\MsMpEng.exe'
+            )
+    | by file.path
+    |load_driver| by module.path
+
+output: >
+  %1.ps.exe dropped driver %1.file.path which was then loaded into the kernel
+severity: high
+
+min-engine-version: 3.0.0

@@ -1,0 +1,48 @@
+name: CCDC - Server-side script written into web root by non-web process
+id: fc061332-2d58-42a4-bda2-607bea096346
+version: 1.0.0
+description: |
+  Detects a server-side script page (aspx/php/jsp/...) being created in a
+  web root by something other than the web server itself, e.g. a web shell
+  dropped over SMB, RDP, PowerShell or a C2 implant.
+labels:
+  tactic.id: TA0003
+  tactic.name: Persistence
+  tactic.ref: https://attack.mitre.org/tactics/TA0003/
+  technique.id: T1505
+  technique.name: Server Software Component
+  technique.ref: https://attack.mitre.org/techniques/T1505/
+  subtechnique.id: T1505.003
+  subtechnique.name: Web Shell
+  subtechnique.ref: https://attack.mitre.org/techniques/T1505/003/
+tags:
+  - ccdc
+  - web-server-compromise
+notes: |
+  CCDC behavior 27. Add your web roots if they live elsewhere (D:\www,
+  C:\Apache24\htdocs, Tomcat webapps). Deploying or restoring site files
+  yourself also triggers this.
+
+condition: >
+  create_file and
+  file.extension iin
+            (
+              '.aspx', '.asp', '.ashx', '.asmx', '.ascx', '.cshtml', '.php', '.phtml',
+              '.php5', '.jsp', '.jspx', '.cfm'
+            ) and
+  file.path imatches
+            (
+              '?:\\inetpub\\*',
+              '?:\\xampp\\htdocs\\*',
+              '?:\\wamp*\\www\\*',
+              '?:\\Apache*\\htdocs\\*',
+              '?:\\Program Files\\Apache Software Foundation\\Tomcat*\\webapps\\*',
+              '?:\\nginx*\\html\\*'
+            ) and
+  ps.name not imatches ccdc_web_server_processes
+
+output: >
+  %ps.exe (user %ps.username) wrote server-side script %file.path into a web root
+severity: high
+
+min-engine-version: 3.0.0

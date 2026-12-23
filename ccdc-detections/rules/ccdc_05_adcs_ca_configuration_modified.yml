@@ -1,0 +1,36 @@
+name: CCDC - AD CS certificate authority configuration modified
+id: fe2636af-fc9e-4296-a809-e429ea8428c9
+version: 1.0.0
+description: |
+  Detects changes to the certificate authority's policy EditFlags (for example
+  enabling EDITF_ATTRIBUTESUBJECTALTNAME2 / ESC6), CA security descriptor
+  (ESC7) or interface flags in the CertSvc registry configuration.
+labels:
+  tactic.id: TA0006
+  tactic.name: Credential Access
+  tactic.ref: https://attack.mitre.org/tactics/TA0006/
+  technique.id: T1649
+  technique.name: Steal or Forge Authentication Certificates
+  technique.ref: https://attack.mitre.org/techniques/T1649/
+tags:
+  - ccdc
+  - adcs
+notes: |
+  CCDC behavior 5. Only fires on the box that hosts the CA. Expect one alert
+  when AD CS is first installed or when an admin intentionally changes CA
+  settings. Template ACL changes (ESC4) happen in AD, not this registry.
+
+condition: >
+  set_value and
+  registry.path imatches
+            (
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\CertSvc\\Configuration\\*\\PolicyModules\\*\\EditFlags',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\CertSvc\\Configuration\\*\\Security',
+              'HKEY_LOCAL_MACHINE\\SYSTEM\\*ControlSet*\\Services\\CertSvc\\Configuration\\*\\InterfaceFlags'
+            )
+
+output: >
+  CA configuration value %registry.path set to %registry.data by %ps.exe (user %ps.username)
+severity: high
+
+min-engine-version: 3.0.0

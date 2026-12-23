@@ -1,0 +1,44 @@
+name: CCDC - Known vulnerable or abused driver loaded
+id: 24a288b5-06f4-444c-b255-84a080d1c225
+version: 1.0.0
+description: |
+  Detects loading of drivers commonly used in bring-your-own-vulnerable-driver
+  (BYOVD) attacks to kill EDR, read/write kernel memory or escalate privileges
+  (RTCore64, DBUtil, gdrv, AsIO, mhyprot, iqvw64e, kprocesshacker, PROCEXP,
+  Zemana, aswArPot, TrueSight, WinRing0, Capcom, etc.).
+labels:
+  tactic.id: TA0005
+  tactic.name: Defense Evasion
+  tactic.ref: https://attack.mitre.org/tactics/TA0005/
+  technique.id: T1562
+  technique.name: Impair Defenses
+  technique.ref: https://attack.mitre.org/techniques/T1562/
+  subtechnique.id: T1562.001
+  subtechnique.name: Disable or Modify Tools
+  subtechnique.ref: https://attack.mitre.org/techniques/T1562/001/
+tags:
+  - ccdc
+  - driver-abuse
+notes: |
+  CCDC behavior 12. Name-based, so a renamed driver evades it. PROCEXP152.SYS
+  also loads when someone on your team runs Sysinternals Process Explorer.
+  For full coverage use the loldrivers.io hash list.
+
+condition: >
+  load_driver and
+  module.name iin
+            (
+              'RTCore64.sys', 'RTCore32.sys', 'dbutil_2_3.sys', 'DBUtilDrv2.sys', 'gdrv.sys',
+              'AsIO.sys', 'AsIO2.sys', 'AsIO3.sys', 'mhyprot.sys', 'mhyprot2.sys', 'mhyprot3.sys',
+              'iqvw64e.sys', 'kprocesshacker.sys', 'PROCEXP152.SYS', 'zam64.sys', 'zamguard64.sys',
+              'aswArPot.sys', 'TrueSight.sys', 'WinRing0x64.sys', 'WinRing0.sys', 'capcom.sys',
+              'physmem.sys', 'Phymemx64.sys', 'ATSZIO64.sys', 'NalDrv.sys', 'speedfan.sys',
+              'viragt64.sys', 'rentdrv2.sys', 'gmer64.sys', 'ene.sys', 'HW.sys', 'BS_Def64.sys',
+              'echo_driver.sys', 'GameDriverx64.sys', 'wnBio.sys', 'ksapi64.sys'
+            )
+
+output: >
+  Known abusable driver %module.path was loaded
+severity: critical
+
+min-engine-version: 3.0.0
