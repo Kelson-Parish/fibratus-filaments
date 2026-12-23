@@ -201,7 +201,7 @@ Use a clean member server and a domain controller.
 `ccdc_hunt` filament and a script that tests it. To install them, run this from an Administrator PowerShell:
 
 ```powershell
-# installs ccdc_hunt, then runs it alongside the self-test (the service is off until you press Ctrl+C)
+# installs ccdc_hunt, then runs it alongside the self-test (the service stays off until you press Q in that window)
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
 ```
 

@@ -20,7 +20,7 @@
 
 .PARAMETER Run
   After installing, stop the Fibratus service, run the filament in this window,
-  and start the service again when you press Ctrl+C.
+  and start the service again when you press Q (or Ctrl+C).
 
 .PARAMETER Test
   Same as -Run, and also opens a second window that runs test_ccdc_hunt.ps1.
@@ -195,7 +195,7 @@ if (-not ($Run -or $Test)) {
     Write-Host "    & '$PSCommandPath' -Test"
     Write-Host '  Or by hand:'
     Write-Host '    Stop-Service fibratus'
-    Write-Host '    fibratus run -f ccdc_hunt            # Ctrl+C to stop'
+    Write-Host '    fibratus run -f ccdc_hunt            # Ctrl+C to stop; if it hangs, run in another window: Stop-Process -Name fibratus -Force'
     Write-Host '    Start-Service fibratus'
     return
 }
@@ -203,7 +203,7 @@ if (-not ($Run -or $Test)) {
 $svcWasRunning = $false
 $service = Get-Service fibratus -ErrorAction SilentlyContinue
 if ($service -and $service.Status -eq 'Running') {
-    Write-Warn 'Stopping the Fibratus service. Your rules are OFF until you press Ctrl+C here.'
+    Write-Warn 'Stopping the Fibratus service. Your rules are OFF until you press Q here.'
     Stop-Service fibratus -Force
     $svcWasRunning = $true
 }
@@ -215,17 +215,45 @@ if ($Test -and $TestScript) {
     Write-Info 'Opened a second window; it starts the tests in 20 seconds.'
 }
 
-Write-Info 'Running filament. Watch for [CCDC-HUNT ALERT] lines. Press Ctrl+C to stop.'
+# Fibratus can hang on Ctrl+C while a filament is loaded, which leaves this window
+# frozen and the service off. So Ctrl+C is turned into an ordinary key press here,
+# and this script stops fibratus itself when you press Q (or Ctrl+C).
 $ErrorActionPreference = 'Continue'
+$ctrlCWasInput = $false
+try { $ctrlCWasInput = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $true } catch { }
+
+Write-Info 'Running filament. Watch for [CCDC-HUNT ALERT] lines.'
+Write-Host '[*] Press Q (or Ctrl+C) to stop the filament and turn the Fibratus service back on.' -ForegroundColor Cyan
+$proc = $null
 try {
-    & $FibratusExe run -f ccdc_hunt
+    $proc = Start-Process -FilePath $FibratusExe -ArgumentList @('run', '-f', 'ccdc_hunt') -NoNewWindow -PassThru
+    $interactive = -not [Console]::IsInputRedirected
+    while (-not $proc.HasExited) {
+        if ($interactive -and [Console]::KeyAvailable) {
+            $key = [Console]::ReadKey($true)
+            $isCtrlC = ($key.Key -eq 'C' -and ($key.Modifiers -band [ConsoleModifiers]::Control))
+            if ($key.Key -eq 'Q' -or $isCtrlC) { break }
+        }
+        Start-Sleep -Milliseconds 250
+    }
 } finally {
+    if ($proc -and -not $proc.HasExited) {
+        [Console]::WriteLine('[*] Stopping the filament...')
+        try { $proc.Kill() } catch { }
+        $proc.WaitForExit(15000) | Out-Null
+    }
+    try { [Console]::TreatControlCAsInput = $ctrlCWasInput } catch { }
     if ($svcWasRunning) {
-        Start-Service fibratus -ErrorAction SilentlyContinue
-        if ((Get-Service fibratus).Status -eq 'Running') {
-            Write-Host '[+] Fibratus service restarted.' -ForegroundColor Green
-        } else {
-            Write-Host '[!] Service did not restart. Run: Start-Service fibratus' -ForegroundColor Yellow
+        [Console]::WriteLine('[*] Starting the Fibratus service...')
+        try {
+            Add-Type -AssemblyName System.ServiceProcess
+            $sc = New-Object System.ServiceProcess.ServiceController 'fibratus'
+            if ($sc.Status -ne 'Running') { $sc.Start() }
+            $sc.WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+            Write-Host '[+] Fibratus service is running again. Rules are back on.' -ForegroundColor Green
+        } catch {
+            Write-Host "[!] Service did not restart ($($_.Exception.Message))." -ForegroundColor Yellow
+            Write-Host '    Run: Start-Service fibratus   then check: Get-Service fibratus' -ForegroundColor Yellow
         }
     }
 }

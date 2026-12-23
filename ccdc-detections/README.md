@@ -18,7 +18,7 @@ From an **Administrator** PowerShell on a box with the **full** Fibratus 3.x MSI
 # install the filament only
 irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1 | iex
 
-# install, then run the filament and the self-test (the service stops until you press Ctrl+C)
+# install, then run the filament and the self-test (the service stays off until you press Q in that window)
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
 
 # also install the 59 rules + macros and validate them
