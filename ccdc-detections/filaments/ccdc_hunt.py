@@ -2,14 +2,14 @@
 BYU CCDC hunt filament: rate, volume and periodicity detections that the
 Fibratus rule language cannot express (it has no counters or aggregations).
 
-Detectors (behavior numbers refer to rules.md):
-  beacon      15  outbound connections to the same host:port at a regular interval
-  dns_volume  14  many unique subdomains of one domain queried by one process
-  auth_burst  16  many inbound connections to an auth port from one source IP
-  fanout      16/24  one process connecting to many hosts on auth/admin ports
-  recon_burst 24  one parent launching many distinct discovery tools quickly
-  file_burst  25  one process renaming/deleting many files across many folders
-  exfil       28  one process sending a large volume of bytes to remote hosts
+Detectors:
+  beacon       outbound connections to the same host:port at a regular interval
+  dns_volume   many unique subdomains of one domain queried by one process
+  auth_burst   many inbound connections to an auth port from one source IP
+  fanout       one process connecting to many hosts on auth/admin ports
+  recon_burst  one parent launching many distinct discovery tools quickly
+  file_burst   one process renaming/deleting many files across many folders
+  exfil        one process sending a large volume of bytes to remote hosts
 
 The filament and the Fibratus service share kernel trace sessions, so only one
 can run at a time. Start-FibratusHunt (WindowsHardening module) stops the
@@ -128,7 +128,7 @@ PROTECTED_ACCOUNTS = {
 }
 
 # Never suspended or killed. Includes services you are scored on: killing w3wp.exe
-# takes the website down. Web-shell children are handled by the rules instead.
+# takes the website down.
 PROTECTED_PROCESSES = {
     'system', 'registry', 'smss.exe', 'csrss.exe', 'wininit.exe', 'winlogon.exe',
     'services.exe', 'lsass.exe', 'lsaiso.exe', 'svchost.exe', 'fontdrvhost.exe',
