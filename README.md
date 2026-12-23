@@ -206,3 +206,12 @@ Use a clean member server and a domain controller.
 ```
 
 Add `-WithRules` to also install the rules. Add `-Run -Respond` to hunt with automatic response: suspend, kill and quarantine, plus an evidence folder per alert in `C:\ccdc\ccdc_hunt\cases`. See [ccdc-detections/README.md](ccdc-detections/README.md).
+
+**Testing for the WindowsHardening module:** `Install-Fibratus`, `Start-FibratusHunt` and `Get-FibratusCase` are being prepared as a pull request to BYU-CCDC's WindowsHardening module. To try them on a test VM, run `load-test-module.ps1` from an Administrator PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
+Install-Fibratus
+```
+
+See [the module section](ccdc-detections/README.md#windowshardening-module-testing).

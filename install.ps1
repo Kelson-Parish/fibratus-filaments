@@ -7,7 +7,7 @@
     - copies filaments\ccdc_hunt.py   -> <Fibratus>\Filaments\
     - copies filaments\test_ccdc_hunt.ps1 and ccdc_hunt_respond.ps1 (evidence and
       response helper the filament runs) -> C:\ProgramData\ccdc-fibratus\
-    - with -WithRules: copies rules\*.yml -> <Fibratus>\Rules\CCDC\ and
+    - with -WithRules: copies rules\*.yml -> <Fibratus>\Rules\ and
       rules\macros\*.yml -> <Fibratus>\Rules\Macros\, then validates them
     - checks that Fibratus can see the filament
 
@@ -158,21 +158,16 @@ if ($WithRules) {
     $rulesSrc = Get-ChildItem -Path $RepoDir -Recurse -File -Filter 'ccdc_*.yml' |
         Where-Object { $_.Name -ne 'ccdc_macros.yml' }
     $macroSrc = Find-RepoFile 'ccdc_macros.yml'
-    $rulesDst = Join-Path $FibratusDir 'Rules\CCDC'
+    # The service loads <Fibratus>\Rules\* and Rules\Macros\* by default (not subfolders).
+    $rulesDst = Join-Path $FibratusDir 'Rules'
     $macroDst = Join-Path $FibratusDir 'Rules\Macros'
-    New-Item -ItemType Directory -Path $rulesDst, $macroDst -Force | Out-Null
+    New-Item -ItemType Directory -Path $macroDst -Force | Out-Null
+    Remove-Item -Path (Join-Path $rulesDst 'ccdc_*.yml') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $rulesDst 'CCDC') -Recurse -Force -ErrorAction SilentlyContinue   # older location, never loaded
     $rulesSrc | Copy-Item -Destination $rulesDst -Force
     if ($macroSrc) { Copy-Item $macroSrc $macroDst -Force }
     Write-Ok "Installed $(@($rulesSrc).Count) rules -> $rulesDst"
     Write-Ok "Installed macros -> $macroDst\ccdc_macros.yml"
-
-    $cfg = Join-Path $FibratusDir 'Config\fibratus.yml'
-    if ((Test-Path $cfg) -and -not (Select-String -Path $cfg -Pattern 'Rules\\CCDC' -Quiet)) {
-        Write-Warn "fibratus.yml does not load Rules\CCDC yet. Under filters > rules > from-paths add:"
-        Write-Host  "        - $rulesDst\*.yml"
-        Write-Warn "and make sure filters > macros > from-paths includes $macroDst\*.yml"
-        Write-Warn "Config file: $cfg"
-    }
     Write-Info 'Validating rules (fibratus rules validate)...'
     $ErrorActionPreference = 'Continue'
     & $FibratusExe rules validate

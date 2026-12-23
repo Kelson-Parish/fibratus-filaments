@@ -9,7 +9,30 @@ filaments/ccdc_hunt.py Python filament for the counting, rate and periodicity de
 filaments/ccdc_hunt_respond.ps1  evidence + response helper the filament launches for each alert
 filaments/test_ccdc_hunt.ps1  harmless activity that should trip every filament detector
 ../install.ps1         one-shot installer at the repo root (downloads this repo and installs into Fibratus)
+module/Public/TH-IR/   Install-Fibratus, Start-FibratusHunt, Get-FibratusCase for BYU-CCDC's WindowsHardening module
+../load-test-module.ps1 loads WindowsHardening with those cmdlets applied, for testing before the PR
 ```
+
+## WindowsHardening module (testing)
+
+The plan is to add these to BYU-CCDC's `WindowsHardening` module (public-ccdc-resources) by pull request once tested. They replace the old `Dev/Install-Fibratus.ps1`, which streamed raw events to Splunk/NXLog with the rule engine off and wrote a config the current Fibratus rejects.
+
+| Cmdlet | What it does |
+|---|---|
+| `Install-Fibratus [-SkipRules]` | Installs or upgrades to the latest full Fibratus MSI (SHA256 + signature checked), installs the 59 rules + macros (validated; rolled back if they fail), the filament and its helper, removes the old event-stream task, and leaves the service (rules) running. Alerts go to the Application event log. |
+| `Start-FibratusHunt [-Respond] [-SelfTest] [-TargetIP ip]` | Pauses the service, runs the filament in the window until you press Q, then turns the service back on. `-Respond` enforces suspend/kill/quarantine; `-SelfTest` opens the test window. |
+| `Get-FibratusCase [-Latest] [-Name text]` | Lists evidence folders newest first, or prints one case's summary and kill results. |
+
+To try it on a test VM (Administrator PowerShell; this replaces the installed WindowsHardening module until you run the official `loader.ps1` again):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
+Install-Fibratus
+Start-FibratusHunt -Respond -SelfTest
+Get-FibratusCase -Latest
+```
+
+`load-test-module.ps1 -OutPath <public-ccdc-resources>\windows` writes the patched module folder instead of installing it, ready for the PR.
 
 ## Quick install
 
@@ -37,27 +60,16 @@ irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/inst
 
 ## Setup (do this before the competition)
 
-1. **Fibratus 3.x** is required (rules use `evt.*`, `module.*`, `dll.*` field names).
-2. Copy `rules\` to `C:\Program Files\Fibratus\Rules\CCDC\` and `filaments\ccdc_hunt.py` to `C:\Program Files\Fibratus\Filaments\`.
+`Install-Fibratus` in the WindowsHardening module (see [below](#windowshardening-module-testing)) does steps 1, 2, 4 and 5 for you.
+
+1. **The latest Fibratus 3.x, full MSI** is required (rules use `evt.*`, `module.*`, `dll.*` field names; the slim MSI cannot run filaments).
+2. Copy `rules\ccdc_*.yml` to `C:\Program Files\Fibratus\Rules\`, `rules\macros\ccdc_macros.yml` to `C:\Program Files\Fibratus\Rules\Macros\`, and `filaments\ccdc_hunt.py` to `C:\Program Files\Fibratus\Filaments\`. The service loads `Rules\*` and `Rules\Macros\*` by default (not subfolders), so `fibratus.yml` needs no changes.
 3. **Edit your subnets** in two places:
    * `rules/macros/ccdc_macros.yml`: add the team's internal CIDRs to `ccdc_remote_dip`.
    * `filaments/ccdc_hunt.py`: add the same CIDRs to `TEAM_SUBNETS`.
 
    Until you do this, the "outbound connection" rules treat traffic between your own boxes as remote and get noisy.
-4. In `fibratus.yml`, load the **stock** macros and rules **and** these:
-
-   ```yaml
-   filters:
-     rules:
-       enabled: true
-       from-paths:
-         - C:\Program Files\Fibratus\Rules\*.yml          # stock ruleset, keep it on
-         - C:\Program Files\Fibratus\Rules\CCDC\*.yml
-     macros:
-       from-paths:
-         - C:\Program Files\Fibratus\Rules\Macros\*.yml   # REQUIRED: spawn_process, open_file, ...
-         - C:\Program Files\Fibratus\Rules\CCDC\macros\*.yml
-   ```
+4. Keep the **stock** rules and macros in `Rules\` and `Rules\Macros\`: the CCDC rules use stock macros such as `spawn_process` and `open_file`.
 5. Run `fibratus rules validate`. **One rule that fails to compile stops the whole engine from loading**, so always validate after editing.
 6. Restart the service (`Restart-Service fibratus`). Alerts go to the Windows Event Log by default (configure Slack/email in `alertsenders`).
 7. Keep call-stack enrichment on (the default). `ccdc_07_registry_hive_saved_to_disk` depends on it.
