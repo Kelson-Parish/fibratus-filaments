@@ -16,7 +16,7 @@ module/Public/TH-IR/        Install-Fibratus, Start-FibratusHunt, Get-FibratusCa
 | Cmdlet | What it does |
 |---|---|
 | `Install-Fibratus` | Installs or upgrades to the latest Fibratus (download checked against its SHA256 and signature), installs the rules, macros, filament and helper, and leaves the service running with the rules on. If the rules fail `fibratus rules validate` they are removed and the step reports a failure. `-SkipRules` leaves them out. |
-| `Start-FibratusHunt` | Pauses the service, runs the filament in this window until you press **Q**, then turns the service back on. Dry-run unless you add `-Respond`. `-SelfTest` also opens a window of harmless test activity; it never runs otherwise. |
+| `Start-FibratusHunt` | Pauses the service, runs the filament in this window until you press **Q**, then turns the service back on. Dry-run (report only) unless you add `-Respond`. `-SelfTest` also opens a window of harmless test activity; it never runs otherwise. |
 | `Get-FibratusCase` | Lists the filament's evidence folders, newest first. `-Latest` or `-Name <text>` prints one case. |
 
 Rule alerts go to the Application event log (source `Fibratus`).
