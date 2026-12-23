@@ -17,7 +17,7 @@ function Get-FibratusCase {
         Show the case whose folder name contains this text, e.g. a pid or "beacon".
         When several match, they are listed instead.
     .PARAMETER Latest
-        Show the newest case.
+        Show the newest case (the newest matching -Name, if given).
     .PARAMETER Last
         How many cases to list. Default 20.
     .PARAMETER Path
@@ -29,15 +29,14 @@ function Get-FibratusCase {
     .EXAMPLE
         Get-FibratusCase -Name beacon_7180
     #>
-    [CmdletBinding(DefaultParameterSetName = 'List')]
+    # No mandatory parameters, so Invoke-HardeningMenu's Browse can run it as a plain list.
+    [CmdletBinding()]
     param(
-        [Parameter(ParameterSetName = 'Name', Mandatory = $true, Position = 0)]
+        [Parameter(Position = 0)]
         [string]$Name,
 
-        [Parameter(ParameterSetName = 'Latest', Mandatory = $true)]
         [switch]$Latest,
 
-        [Parameter(ParameterSetName = 'List')]
         [ValidateRange(1, 10000)]
         [int]$Last = 20,
 
@@ -49,14 +48,14 @@ function Get-FibratusCase {
         return
     }
     $folders = @(Get-ChildItem -LiteralPath $Path -Directory | Sort-Object Name -Descending)
-    if ($Latest) { $folders = @($folders | Select-Object -First 1) }
     if ($Name) { $folders = @($folders | Where-Object { $_.Name -like "*$Name*" }) }
+    if ($Latest) { $folders = @($folders | Select-Object -First 1) }
     if ($folders.Count -eq 0) {
         Write-Status -Level Warning "No case folder matches '$Name' in $Path" -NoLog
         return
     }
 
-    if ($PSCmdlet.ParameterSetName -ne 'List' -and $folders.Count -eq 1) {
+    if (($Name -or $Latest) -and $folders.Count -eq 1) {
         $case = $folders[0].FullName
         $summary = Join-Path $case 'summary.txt'
         if (Test-Path -LiteralPath $summary) {
