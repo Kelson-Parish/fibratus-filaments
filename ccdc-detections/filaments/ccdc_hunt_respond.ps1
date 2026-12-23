@@ -66,8 +66,8 @@ if ($null -ne $alert.pid -and "$($alert.pid)" -match '^\d+$') { $targetPid = [in
 $image = $alert.image
 $ccdcDir = if ($alert.ccdc_dir) { $alert.ccdc_dir } else { 'C:\ccdc\ccdc_hunt' }
 
-$summary = New-Object System.Collections.Generic.List[string]
-$undo = New-Object System.Collections.Generic.List[string]
+$summary = [System.Collections.Generic.List[string]]::new()
+$undo = [System.Collections.Generic.List[string]]::new()
 
 function Add-Line([string]$Line) { $summary.Add($Line) }
 function Save-Text([string]$Name, $Content) {
@@ -164,26 +164,19 @@ if ($targetPid) {
 # ---------------- network ----------------
 Invoke-Section 'network' {
     $lines = @()
-    $haveCmdlet = [bool](Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)
     if ($targetPid) {
-        if ($haveCmdlet) {
-            $tcp = @(Get-NetTCPConnection -OwningProcess $targetPid -ErrorAction SilentlyContinue)
-            $udp = @(Get-NetUDPEndpoint -OwningProcess $targetPid -ErrorAction SilentlyContinue)
-            $lines += $tcp | Format-Table LocalAddress, LocalPort, RemoteAddress, RemotePort, State -AutoSize | Out-String
-            $lines += $udp | Format-Table LocalAddress, LocalPort -AutoSize | Out-String
-            $remotes = @($tcp | Where-Object { $_.RemoteAddress -notin @('0.0.0.0', '::', '127.0.0.1', '::1') } |
-                ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique)
-            if ($remotes) { Add-Line ("Connected to: " + ($remotes -join ', ')) }
-        } else {
-            $lines += netstat -ano | Select-String "\s$targetPid\s*$" | ForEach-Object { $_.Line }
-        }
+        $tcp = @(Get-NetTCPConnection -OwningProcess $targetPid -ErrorAction SilentlyContinue)
+        $udp = @(Get-NetUDPEndpoint -OwningProcess $targetPid -ErrorAction SilentlyContinue)
+        $lines += $tcp | Format-Table LocalAddress, LocalPort, RemoteAddress, RemotePort, State -AutoSize | Out-String
+        $lines += $udp | Format-Table LocalAddress, LocalPort -AutoSize | Out-String
+        $remotes = @($tcp | Where-Object { $_.RemoteAddress -notin @('0.0.0.0', '::', '127.0.0.1', '::1') } |
+            ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique)
+        if ($remotes) { Add-Line ("Connected to: " + ($remotes -join ', ')) }
     }
     if ($alert.remote) {
-        if ($haveCmdlet) {
-            $lines += "Connections with $($alert.remote):"
-            $lines += Get-NetTCPConnection -RemoteAddress $alert.remote -ErrorAction SilentlyContinue |
-                Format-Table LocalPort, RemotePort, State, OwningProcess -AutoSize | Out-String
-        }
+        $lines += "Connections with $($alert.remote):"
+        $lines += Get-NetTCPConnection -RemoteAddress $alert.remote -ErrorAction SilentlyContinue |
+            Format-Table LocalPort, RemotePort, State, OwningProcess -AutoSize | Out-String
     }
     Save-Text 'network.txt' $lines
 }
@@ -307,7 +300,7 @@ if ($planned -contains 'disable_user') {
         $domain, $user = $owner.Split('\', 2)
         $protected = @($alert.protected_accounts | ForEach-Object { "$_".ToLowerInvariant() })
         $sid = $null
-        try { $sid = (New-Object System.Security.Principal.NTAccount($owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }
+        try { $sid = [System.Security.Principal.NTAccount]::new($owner).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }
         if ($domain -in @('NT AUTHORITY', 'NT SERVICE', 'IIS APPPOOL', 'Window Manager', 'Font Driver Host') -or
             $protected -contains $user.ToLowerInvariant() -or ($sid -and $sid -match '-500$')) {
             Add-Line "Account: $owner is a service, built-in or protected account; not disabled."

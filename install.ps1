@@ -277,7 +277,7 @@ try {
         [Console]::WriteLine('[*] Starting the Fibratus service...')
         try {
             Add-Type -AssemblyName System.ServiceProcess
-            $sc = New-Object System.ServiceProcess.ServiceController 'fibratus'
+            $sc = [System.ServiceProcess.ServiceController]::new('fibratus')
             if ($sc.Status -ne 'Running') { $sc.Start() }
             $sc.WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
             Write-Host '[+] Fibratus service is running again. Rules are back on.' -ForegroundColor Green

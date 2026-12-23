@@ -175,7 +175,7 @@ function Test-Exfil([string]$IP, [bool]$Local, [int]$RemotePort) {
             $server = $listener.AcceptTcpClient()
             $drain = $server.GetStream().CopyToAsync([System.IO.Stream]::Null)
         }
-        $buffer = New-Object byte[] (1MB)
+        $buffer = [byte[]]::new(1MB)
         $stream = $client.GetStream()
         foreach ($i in 1..120) { $stream.Write($buffer, 0, $buffer.Length) }
         $client.Close()
