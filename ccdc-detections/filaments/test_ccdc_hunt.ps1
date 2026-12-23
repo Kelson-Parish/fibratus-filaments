@@ -26,7 +26,12 @@ param(
     [string]$Test = 'all',
 
     # Address the filament should treat as remote. Defaults to this VM's own LAN IP.
-    [string]$TargetIP
+    # Give another machine's IP to send beacon/exfil traffic there instead (that machine
+    # must be listening on -Port; see the help text this script prints).
+    [string]$TargetIP,
+
+    # Port on -TargetIP for beacon/exfil when it is another machine.
+    [int]$Port = 8444
 )
 
 $ErrorActionPreference = 'Stop'
@@ -104,17 +109,24 @@ function Test-Dns {
     Write-Host 'Issued 80 lookups for random <name>.example.com names.'
 }
 
-function Test-Beacon([string]$IP) {
+function Test-Beacon([string]$IP, [bool]$Local, [int]$RemotePort) {
     Write-Step 'beacon (behavior 15)' 'Possible C2 beaconing  (takes about 60 seconds)'
-    $listener = New-Listener 8443
+    $p = if ($Local) { 8443 } else { $RemotePort }
+    $listener = if ($Local) { New-Listener $p } else { $null }
     try {
         foreach ($i in 1..10) {
-            Connect-Once $IP 8443 $listener
-            Write-Host "  connection $i to ${IP}:8443"
+            if ($Local) {
+                Connect-Once $IP $p $listener
+            } else {
+                $c = [System.Net.Sockets.TcpClient]::new()
+                $c.Connect($IP, $p)
+                $c.Close()
+            }
+            Write-Host "  connection $i to ${IP}:$p"
             if ($i -lt 10) { Start-Sleep -Milliseconds (6000 + (Get-Random -Minimum -300 -Maximum 300)) }
         }
     } finally {
-        $listener.Stop()
+        if ($listener) { $listener.Stop() }
     }
 }
 
@@ -129,8 +141,14 @@ function Test-Fanout {
     Write-Host 'Connected to 16 different 127.0.0.x addresses on port 21.'
 }
 
-function Test-Auth([string]$IP) {
+function Test-Auth([string]$IP, [bool]$Local) {
     Write-Step 'auth_burst (behavior 16)' 'Inbound connection burst to authentication port'
+    if (-not $Local) {
+        $me = Get-OwnIP
+        Write-Host 'This test needs connections INTO this VM from another machine. On that machine run:' -ForegroundColor Yellow
+        Write-Host "  1..45 | ForEach-Object { `$c = New-Object Net.Sockets.TcpClient; `$c.Connect('$me', 3389); `$c.Close() }"
+        return
+    }
     $listener = New-Listener 21
     try {
         foreach ($i in 1..45) { Connect-Once $IP 21 $listener }
@@ -140,31 +158,36 @@ function Test-Auth([string]$IP) {
     Write-Host "Opened 45 connections to ${IP}:21."
 }
 
-function Test-Exfil([string]$IP) {
+function Test-Exfil([string]$IP, [bool]$Local, [int]$RemotePort) {
     Write-Step 'exfil (behavior 28)' 'Large outbound data transfer'
-    $listener = New-Listener 8444
+    $p = if ($Local) { 8444 } else { $RemotePort }
+    $listener = if ($Local) { New-Listener $p } else { $null }
     $client = $null
     $server = $null
     try {
         $client = [System.Net.Sockets.TcpClient]::new()
-        $client.Connect($IP, 8444)
-        $server = $listener.AcceptTcpClient()
-        $drain = $server.GetStream().CopyToAsync([System.IO.Stream]::Null)
+        $client.Connect($IP, $p)
+        if ($Local) {
+            $server = $listener.AcceptTcpClient()
+            $drain = $server.GetStream().CopyToAsync([System.IO.Stream]::Null)
+        }
         $buffer = New-Object byte[] (1MB)
         $stream = $client.GetStream()
         foreach ($i in 1..120) { $stream.Write($buffer, 0, $buffer.Length) }
         $client.Close()
-        $drain.Wait(15000) | Out-Null
-        Write-Host "Sent 120 MB of zeros to ${IP}:8444 (received and discarded locally)."
+        if ($Local) { $drain.Wait(15000) | Out-Null }
+        Write-Host "Sent 120 MB of zeros to ${IP}:$p."
     } finally {
         if ($client) { $client.Close() }
         if ($server) { $server.Close() }
-        $listener.Stop()
+        if ($listener) { $listener.Stop() }
     }
 }
 
 if (-not $TargetIP -and $Test -in @('all', 'beacon', 'auth', 'exfil')) { $TargetIP = Get-OwnIP }
 if ($TargetIP) { Write-Host "Using $TargetIP as the 'remote' address." }
+$ownIPs = @(Get-NetIPAddress -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress)
+$TargetIsLocal = (-not $TargetIP) -or $TargetIP -like '127.*' -or $TargetIP -eq '::1' -or ($ownIPs -contains $TargetIP)
 
 $ran = @()
 foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon')) {
@@ -175,9 +198,9 @@ foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon')) 
             'files'  { Test-Files }
             'dns'    { Test-Dns }
             'fanout' { Test-Fanout }
-            'auth'   { Test-Auth $TargetIP }
-            'exfil'  { Test-Exfil $TargetIP }
-            'beacon' { Test-Beacon $TargetIP }
+            'auth'   { Test-Auth $TargetIP $TargetIsLocal }
+            'exfil'  { Test-Exfil $TargetIP $TargetIsLocal $Port }
+            'beacon' { Test-Beacon $TargetIP $TargetIsLocal $Port }
         }
         $ran += $t
     } catch {
