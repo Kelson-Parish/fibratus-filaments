@@ -200,7 +200,7 @@ Use a clean member server and a domain controller.
 [`ccdc-detections/`](ccdc-detections/README.md) has 59 Fibratus detection rules and the `ccdc_hunt` filament, with three cmdlets for BYU-CCDC's WindowsHardening module: `Install-Fibratus` (latest Fibratus + rules + filament, service left running), `Start-FibratusHunt [-Respond] [-SelfTest]` (pauses the rules for a filament hunt with optional suspend/kill/quarantine) and `Get-FibratusCase` (reads the evidence folders). To try them on a test VM, from an Administrator PowerShell:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
+irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1 | iex
 Install-Fibratus
 ```
 

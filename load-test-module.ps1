@@ -23,7 +23,7 @@
     Only build: write the patched WindowsHardening folder here (e.g. to copy into a
     public-ccdc-resources checkout for the PR) and do not install it.
 .EXAMPLE
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
+    irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1 | iex
 .EXAMPLE
     .\load-test-module.ps1 -OutPath C:\work\public-ccdc-resources\windows
 #>

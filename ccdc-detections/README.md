@@ -24,7 +24,7 @@ Rule alerts go to the Application event log (source `Fibratus`).
 **Test on a VM** (Administrator PowerShell). The loader replaces the installed WindowsHardening module until you run BYU-CCDC's `loader.ps1` again:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
+irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1 | iex
 Install-Fibratus
 Start-FibratusHunt -Respond -SelfTest    # PASS = the test process was killed; press Q when done
 Get-FibratusCase -Latest
