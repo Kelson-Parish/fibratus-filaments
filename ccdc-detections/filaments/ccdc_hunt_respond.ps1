@@ -26,11 +26,17 @@
 
   Run by hand to unfreeze a process the filament suspended:
     .\ccdc_hunt_respond.ps1 -Resume -ProcessId 1234
+
+  -Suspend and -Kill are used by the filament itself when the Fibratus Python cannot
+  load ctypes; -Kill checks the process name against -ExpectName before acting.
 #>
 param(
     [string]$CaseDir,
     [switch]$Resume,
-    [int]$ProcessId
+    [switch]$Suspend,
+    [switch]$Kill,
+    [int]$ProcessId,
+    [string]$ExpectName
 )
 
 $ErrorActionPreference = 'Continue'
@@ -40,8 +46,12 @@ Add-Type -Namespace CcdcHunt -Name Native -ErrorAction SilentlyContinue -MemberD
 public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
 [DllImport("kernel32.dll")]
 public static extern bool CloseHandle(IntPtr handle);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool TerminateProcess(IntPtr handle, uint exitCode);
 [DllImport("ntdll.dll")]
 public static extern int NtResumeProcess(IntPtr handle);
+[DllImport("ntdll.dll")]
+public static extern int NtSuspendProcess(IntPtr handle);
 '@
 
 function Resume-CcdcProcess([int]$Id) {
@@ -55,6 +65,35 @@ if ($Resume) {
     return
 }
 
+if ($Suspend) {
+    $h = [CcdcHunt.Native]::OpenProcess(0x0800, $false, $ProcessId)
+    if ($h -ne [IntPtr]::Zero) {
+        try { [CcdcHunt.Native]::NtSuspendProcess($h) | Out-Null } finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
+    }
+    return
+}
+
+if ($Kill) {
+    $result = 'kill failed'
+    $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $proc) {
+        $result = 'already exited'
+    } elseif ($ExpectName -and ("$($proc.ProcessName).exe" -ne $ExpectName) -and ($proc.ProcessName -ne $ExpectName)) {
+        $result = "not killed: pid now belongs to $($proc.ProcessName).exe"
+    } else {
+        $h = [CcdcHunt.Native]::OpenProcess(0x0001, $false, $ProcessId)
+        if ($h -ne [IntPtr]::Zero) {
+            try { if ([CcdcHunt.Native]::TerminateProcess($h, 0xCCDC)) { $result = 'killed' } }
+            finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
+        }
+    }
+    if ($CaseDir -and (Test-Path $CaseDir)) {
+        Add-Content -Path (Join-Path $CaseDir 'response.txt') -Encoding utf8 `
+            -Value ("{0}  {1} (pid {2}): {3} [helper]" -f (Get-Date -Format 'HH:mm:ss'), $ExpectName, $ProcessId, $result)
+    }
+    return
+}
+
 if (-not $CaseDir -or -not (Test-Path (Join-Path $CaseDir 'alert.json'))) {
     throw 'Usage: ccdc_hunt_respond.ps1 -CaseDir <case folder with alert.json>  |  -Resume -ProcessId <pid>'
 }
@@ -65,6 +104,13 @@ $planned = @($alert.planned)
 $targetPid = $null
 if ($null -ne $alert.pid -and "$($alert.pid)" -match '^\d+$') { $targetPid = [int]$alert.pid }
 $image = $alert.image
+if ($targetPid -and -not ($image -and [IO.Path]::IsPathRooted($image))) {
+    # The filament only had the program name (no ctypes); look up the full path.
+    try {
+        $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction Stop
+        if ($cim.ExecutablePath) { $image = $cim.ExecutablePath }
+    } catch { }
+}
 $ccdcDir = if ($alert.ccdc_dir) { $alert.ccdc_dir } else { 'C:\ccdc\ccdc_hunt' }
 
 $summary = New-Object System.Collections.Generic.List[string]

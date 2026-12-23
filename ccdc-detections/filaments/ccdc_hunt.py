@@ -27,7 +27,6 @@ Usage:  fibratus run -f ccdc_hunt              (detect + evidence, dry-run)
 Alerts go to every alert sender enabled in fibratus.yml (Eventlog by default).
 """
 
-import ctypes
 import ipaddress
 import json
 import ntpath
@@ -210,6 +209,35 @@ def _alert(detector, key, title, text, severity='high', pid=None, exe=None,
 _QUERY, _SUSPEND, _TERMINATE = 0x1000, 0x0800, 0x0001
 
 
+def _load_ctypes():
+    """Import ctypes inside Fibratus's embedded Python.
+
+    Fibratus sets the module search path to <Fibratus>\\Python\\python37.zip only, so the
+    compiled modules next to that zip (_ctypes.pyd and friends) are not importable until
+    that folder is added to sys.path. Returns the ctypes module, or None if it still
+    cannot be loaded; the response code then falls back to the PowerShell helper.
+    """
+    candidates = [os.path.dirname(p) for p in sys.path if p.lower().endswith('.zip')]
+    exe_dir = os.path.dirname(getattr(sys, 'executable', '') or '')
+    if exe_dir:
+        candidates.append(os.path.join(exe_dir, '..', 'Python'))
+    candidates.append(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'),
+                                   'Fibratus', 'Python'))
+    for d in candidates:
+        d = os.path.normpath(d)
+        if os.path.isfile(os.path.join(d, '_ctypes.pyd')) and d not in sys.path:
+            sys.path.append(d)
+    try:
+        import ctypes as mod
+        mod.WinDLL('kernel32')
+        return mod
+    except Exception:
+        return None
+
+
+ctypes = _load_ctypes()
+
+
 def _win():
     if not _winapi:
         k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -226,7 +254,26 @@ def _win():
     return _winapi[0], _winapi[1]
 
 
+def _image_name_tasklist(pid):
+    """Fallback when ctypes is unavailable: the image *name* (no folder) from tasklist."""
+    exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tasklist.exe')
+    try:
+        out = subprocess.run([exe, '/FI', 'PID eq %d' % int(pid), '/FO', 'CSV', '/NH'],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10,
+                             creationflags=0x08000000).stdout
+    except Exception:
+        return None
+    for line in out.decode('mbcs', 'replace').splitlines():
+        line = line.strip()
+        if line.startswith('"'):  # "INFO: No tasks ..." means the pid is gone
+            return line.split('","')[0].strip('"') or None
+    return None
+
+
 def _image_path(pid):
+    if ctypes is None:
+        return _image_name_tasklist(pid)
     k32, _ = _win()
     h = k32.OpenProcess(_QUERY, False, int(pid))
     if not h:
@@ -242,6 +289,9 @@ def _image_path(pid):
 
 
 def _suspend(pid):
+    """True if suspended, 'requested' if handed to the helper, False on failure."""
+    if ctypes is None:
+        return 'requested' if _run_helper(['-Suspend', '-ProcessId', str(int(pid))]) else False
     k32, ntdll = _win()
     h = k32.OpenProcess(_SUSPEND, False, int(pid))
     if not h:
@@ -252,7 +302,15 @@ def _suspend(pid):
         k32.CloseHandle(h)
 
 
-def _terminate(pid):
+def _terminate(pid, expect=None, case=None):
+    """True if killed, 'requested' if handed to the helper, False on failure."""
+    if ctypes is None:
+        args = ['-Kill', '-ProcessId', str(int(pid))]
+        if expect:
+            args += ['-ExpectName', expect]
+        if case:
+            args += ['-CaseDir', case]
+        return 'requested' if _run_helper(args) else False
     k32, _ = _win()
     h = k32.OpenProcess(_TERMINATE, False, int(pid))
     if not h:
@@ -299,17 +357,21 @@ def _case_note(case, line):
         pass
 
 
-def _launch_helper(case):
+def _run_helper(args):
     if not os.path.isfile(RESPOND_SCRIPT):
         return False
     ps = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
                       r'System32\WindowsPowerShell\v1.0\powershell.exe')
     subprocess.Popen(
         [ps, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-         '-WindowStyle', 'Hidden', '-File', RESPOND_SCRIPT, '-CaseDir', case],
+         '-WindowStyle', 'Hidden', '-File', RESPOND_SCRIPT] + list(args),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=0x08000000)  # CREATE_NO_WINDOW
     return True
+
+
+def _launch_helper(case):
+    return _run_helper(['-CaseDir', case])
 
 
 def _respond(detector, title, text, severity, pid, exe, remote, context):
@@ -331,10 +393,14 @@ def _respond(detector, title, text, severity, pid, exe, remote, context):
     if planned & {'suspend', 'kill'}:
         if not _enforce:
             notes.append('dry-run: would suspend%s' % (' then kill' if 'kill' in planned else ''))
-        elif _suspend(pid):
-            done.append('suspended')
         else:
-            notes.append('suspend failed')
+            r = _suspend(pid)
+            if r is True:
+                done.append('suspended')
+            elif r:
+                notes.append('suspend handed to PowerShell helper (ctypes unavailable)')
+            else:
+                notes.append('suspend failed')
     later = sorted(planned & {'quarantine', 'disable_user'})
     if later and not _enforce:
         notes.append('dry-run: would ' + ' and '.join(later))
@@ -385,10 +451,14 @@ def _process_pending_kills(now):
             result = 'already exited'
         elif ntpath.basename(image).lower() != p['exe']:
             result = 'not killed: pid now belongs to %s' % ntpath.basename(image)
-        elif _terminate(pid):
-            result = 'killed'
         else:
-            result = 'kill failed'
+            r = _terminate(pid, p['exe'], p['case'])
+            if r is True:
+                result = 'killed'
+            elif r:
+                result = 'kill handed to PowerShell helper (result in response.txt)'
+            else:
+                result = 'kill failed'
         _case_note(p['case'], '%s (pid %s): %s' % (p['exe'], pid, result))
         _log({'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'detector': p['detector'],
               'pid': pid, 'exe': p['exe'], 'kill': result, 'case': p['case']})
@@ -598,6 +668,10 @@ def on_init():
               flush=True)
     if not os.path.isfile(RESPOND_SCRIPT):
         print('[CCDC-HUNT] WARNING: %s not found; evidence collection is off' % RESPOND_SCRIPT,
+              flush=True)
+    if ctypes is None:
+        print('[CCDC-HUNT] note: ctypes could not be loaded from the Fibratus Python folder; '
+              'suspend/kill will go through the PowerShell helper (a second or two slower)',
               flush=True)
 
 
