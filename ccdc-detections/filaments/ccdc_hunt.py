@@ -17,12 +17,24 @@ service's sessions and blinds the rule engine until the service is restarted.
 Run it on a box where the service is stopped, for a hunting window, then
 restart the service (see README).
 
-Usage:  fibratus run -f ccdc_hunt
+Response: every alert writes an evidence folder under C:/ccdc/ccdc_hunt/cases.
+Process actions (suspend, kill, quarantine, disable account) only happen in
+enforce mode; otherwise the filament says what it WOULD have done (dry-run).
+No IP blocking is done anywhere. See RESPONSES below.
+
+Usage:  fibratus run -f ccdc_hunt              (detect + evidence, dry-run)
+        fibratus run -f "ccdc_hunt,enforce"    (detect + evidence + response)
 Alerts go to every alert sender enabled in fibratus.yml (Eventlog by default).
 """
 
+import ctypes
 import ipaddress
+import json
+import ntpath
+import os
 import statistics
+import subprocess
+import sys
 import time
 from collections import defaultdict, deque
 
@@ -86,6 +98,54 @@ EXFIL_IGNORE = {'svchost.exe', 'msmpeng.exe', 'onedrive.exe', 'fibratus.exe'}
 ALERT_COOLDOWN = 900.0            # seconds before the same detector/key alerts again
 
 # ----------------------------------------------------------------------------
+# Response. Every alert records evidence. The actions below only run in enforce
+# mode (`fibratus run -f "ccdc_hunt,enforce"`); otherwise they are reported as
+# "dry-run: would ...". Run dry-run on a normal box first and tune.
+# ----------------------------------------------------------------------------
+RESPONSE_MODE = 'dry-run'          # 'dry-run' or 'enforce'; the ",enforce" argument overrides
+
+# What to do to the process behind each detector, besides recording evidence:
+#   suspend     freeze it at once (stops the damage, keeps it alive for evidence)
+#   kill        terminate it once evidence is collected (it is suspended first)
+#   quarantine  zip its program file into C:\ccdc\ccdc_hunt\quarantine and disable any
+#               service, scheduled task or Run key that starts it. Skipped for programs
+#               under Windows or Program Files (powershell.exe, cmd.exe, ...).
+RESPONSES = {
+    'file_burst':  {'kill', 'quarantine'},
+    'exfil':       {'kill', 'quarantine'},
+    'beacon':      {'kill', 'quarantine'},
+    'dns_volume':  {'kill', 'quarantine'},
+    'fanout':      set(),            # your own admin tools trip this: evidence only
+    'recon_burst': set(),            # evidence only (records the parent shell)
+    'auth_burst':  set(),            # remote attacker, no local process: evidence only
+}
+
+# Detectors that also disable the account the process runs as. Leave this empty
+# until PROTECTED_ACCOUNTS lists every account your team and the scoring engine use.
+DISABLE_USER = set()               # e.g. {'file_burst', 'exfil'}
+PROTECTED_ACCOUNTS = {
+    'administrator',
+    # 'blueteam', 'scoring',       # <- lowercase account names, no domain
+}
+
+# Never suspended or killed. Includes services you are scored on: killing w3wp.exe
+# takes the website down. Web-shell children are handled by the rules instead.
+PROTECTED_PROCESSES = {
+    'system', 'registry', 'smss.exe', 'csrss.exe', 'wininit.exe', 'winlogon.exe',
+    'services.exe', 'lsass.exe', 'lsaiso.exe', 'svchost.exe', 'fontdrvhost.exe',
+    'dwm.exe', 'explorer.exe', 'spoolsv.exe', 'msmpeng.exe', 'nissrv.exe', 'mssense.exe',
+    'sysmon.exe', 'sysmon64.exe', 'fibratus.exe', 'vmtoolsd.exe', 'conhost.exe',
+    'w3wp.exe', 'httpd.exe', 'nginx.exe', 'php-cgi.exe', 'java.exe', 'tomcat9.exe',
+    'sqlservr.exe', 'mysqld.exe', 'postgres.exe', 'dns.exe', 'ntfrs.exe', 'dfsrs.exe',
+    'ismserv.exe', 'certsrv.exe', 'dhcpserver.exe', 'inetinfo.exe', 'ftpsvc.exe',
+}
+
+KILL_DELAY = 20.0                  # max seconds to wait for evidence before killing
+CCDC_DIR = r'C:\ccdc\ccdc_hunt'
+RESPOND_SCRIPT = r'C:\ProgramData\ccdc-fibratus\ccdc_hunt_respond.ps1'
+KILL_EXIT_CODE = 0xCCDC            # exit code given to processes this filament kills
+
+# ----------------------------------------------------------------------------
 # State
 # ----------------------------------------------------------------------------
 _team_nets = [ipaddress.ip_network(n) for n in TEAM_SUBNETS]
@@ -97,6 +157,10 @@ _fanout = defaultdict(deque)       # (pid, exe) -> deque[(t, dip)]
 _recon = defaultdict(deque)        # ppid -> deque[(t, tool)]
 _files = defaultdict(deque)        # (pid, exe) -> deque[(t, dir)]
 _exfil = defaultdict(deque)        # (pid, exe) -> deque[(t, bytes)]
+_enforce = RESPONSE_MODE == 'enforce'
+_pending_kills = {}                # pid -> dict(exe, deadline, marker, case, detector)
+_last_pending_check = [0.0]
+_winapi = []
 
 
 def _now():
@@ -119,7 +183,8 @@ def _is_remote(ip):
     return not any(addr in net for net in _team_nets if addr.version == net.version)
 
 
-def _alert(detector, key, title, text, severity='high'):
+def _alert(detector, key, title, text, severity='high', pid=None, exe=None,
+           remote=None, context=None):
     now = _now()
     k = (detector, key)
     if now - _last_alert.get(k, 0) < ALERT_COOLDOWN:
@@ -133,6 +198,202 @@ def _alert(detector, key, title, text, severity='high'):
         severity=severity,
         tags=['ccdc', 'ccdc-hunt', detector],
     )
+    try:
+        _respond(detector, title, text, severity, pid, exe, remote, context or {})
+    except Exception as e:  # a response bug must never stop detection
+        print('[CCDC-HUNT RESPONSE] error: %r' % (e,), flush=True)
+
+
+# ----------------------------------------------------------------------------
+# Response helpers
+# ----------------------------------------------------------------------------
+_QUERY, _SUSPEND, _TERMINATE = 0x1000, 0x0800, 0x0001
+
+
+def _win():
+    if not _winapi:
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        k32.QueryFullProcessImageNameW.argtypes = (
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32))
+        k32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        ntdll = ctypes.WinDLL('ntdll')
+        ntdll.NtSuspendProcess.argtypes = (ctypes.c_void_p,)
+        ntdll.NtSuspendProcess.restype = ctypes.c_long
+        _winapi.extend((k32, ntdll))
+    return _winapi[0], _winapi[1]
+
+
+def _image_path(pid):
+    k32, _ = _win()
+    h = k32.OpenProcess(_QUERY, False, int(pid))
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_uint32(len(buf))
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value
+        return None
+    finally:
+        k32.CloseHandle(h)
+
+
+def _suspend(pid):
+    k32, ntdll = _win()
+    h = k32.OpenProcess(_SUSPEND, False, int(pid))
+    if not h:
+        return False
+    try:
+        return ntdll.NtSuspendProcess(h) == 0
+    finally:
+        k32.CloseHandle(h)
+
+
+def _terminate(pid):
+    k32, _ = _win()
+    h = k32.OpenProcess(_TERMINATE, False, int(pid))
+    if not h:
+        return False
+    try:
+        return bool(k32.TerminateProcess(h, KILL_EXIT_CODE))
+    finally:
+        k32.CloseHandle(h)
+
+
+def _check_target(pid, exe):
+    """Return (image_path, None) if pid may be acted on, else (None, reason)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None, 'no process id'
+    if pid <= 4 or pid in (os.getpid(), os.getppid()):
+        return None, 'pid %d is the system or Fibratus itself' % pid
+    image = _image_path(pid)
+    if not image:
+        return None, 'pid %d already exited or cannot be opened' % pid
+    name = ntpath.basename(image).lower()
+    if exe and name != ntpath.basename(exe).lower():
+        return None, 'pid %d now belongs to %s, not %s' % (pid, name, exe)
+    if name in PROTECTED_PROCESSES:
+        return None, '%s is in PROTECTED_PROCESSES' % name
+    return image, None
+
+
+def _log(record):
+    try:
+        os.makedirs(CCDC_DIR, exist_ok=True)
+        with open(os.path.join(CCDC_DIR, 'actions.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(record, default=str) + '\n')
+    except OSError:
+        pass
+
+
+def _case_note(case, line):
+    try:
+        with open(os.path.join(case, 'response.txt'), 'a', encoding='utf-8') as f:
+            f.write('%s  %s\n' % (time.strftime('%H:%M:%S'), line))
+    except OSError:
+        pass
+
+
+def _launch_helper(case):
+    if not os.path.isfile(RESPOND_SCRIPT):
+        return False
+    ps = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
+                      r'System32\WindowsPowerShell\v1.0\powershell.exe')
+    subprocess.Popen(
+        [ps, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+         '-WindowStyle', 'Hidden', '-File', RESPOND_SCRIPT, '-CaseDir', case],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=0x08000000)  # CREATE_NO_WINDOW
+    return True
+
+
+def _respond(detector, title, text, severity, pid, exe, remote, context):
+    now = _now()
+    target = pid if pid is not None else str(remote or 'na').replace(':', '-')
+    case = os.path.join(CCDC_DIR, 'cases', '%s_%s_%s' % (
+        time.strftime('%Y%m%d-%H%M%S'), detector, target))
+    planned = set(RESPONSES.get(detector, ()))
+    if detector in DISABLE_USER:
+        planned.add('disable_user')
+    done, notes, image = [], [], None
+
+    if planned:
+        image, why = _check_target(pid, exe) if pid is not None else (None, 'no local process')
+        if why:
+            notes.append('no process action: ' + why)
+            planned = set()
+
+    if planned & {'suspend', 'kill'}:
+        if not _enforce:
+            notes.append('dry-run: would suspend%s' % (' then kill' if 'kill' in planned else ''))
+        elif _suspend(pid):
+            done.append('suspended')
+        else:
+            notes.append('suspend failed')
+    later = sorted(planned & {'quarantine', 'disable_user'})
+    if later and not _enforce:
+        notes.append('dry-run: would ' + ' and '.join(later))
+
+    alert = {
+        'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'detector': detector, 'title': title,
+        'text': text, 'severity': severity, 'pid': pid, 'exe': exe, 'image': image,
+        'remote': str(remote) if remote is not None else None, 'context': context,
+        'enforce': _enforce, 'planned': sorted(planned), 'done': done, 'notes': notes,
+        'protected_accounts': sorted(PROTECTED_ACCOUNTS), 'ccdc_dir': CCDC_DIR,
+        'kill_exit_code': KILL_EXIT_CODE,
+    }
+    launched = False
+    try:
+        os.makedirs(case, exist_ok=True)
+        with open(os.path.join(case, 'alert.json'), 'w', encoding='utf-8') as f:
+            json.dump(alert, f, indent=2, default=str)
+        launched = _launch_helper(case)
+        if not launched:
+            notes.append('evidence helper missing: %s' % RESPOND_SCRIPT)
+    except OSError as e:
+        notes.append('could not write evidence folder: %s' % e)
+
+    if 'kill' in planned and _enforce:
+        _pending_kills[int(pid)] = {
+            'exe': ntpath.basename(image).lower(), 'case': case, 'detector': detector,
+            'marker': os.path.join(case, 'evidence.done'),
+            'deadline': now + (KILL_DELAY if launched else 0)}
+        if not launched:
+            _process_pending_kills(now)
+
+    _log({'time': alert['time'], 'detector': detector, 'pid': pid, 'exe': exe,
+          'remote': alert['remote'], 'enforce': _enforce, 'planned': sorted(planned),
+          'done': done, 'notes': notes, 'case': case})
+    summary = ', '.join(done + notes) or 'evidence only'
+    print('[CCDC-HUNT RESPONSE] %s: %s | evidence: %s' % (detector, summary, case), flush=True)
+
+
+def _process_pending_kills(now):
+    _last_pending_check[0] = now
+    for pid in list(_pending_kills):
+        p = _pending_kills[pid]
+        if now < p['deadline'] and not os.path.exists(p['marker']):
+            continue
+        del _pending_kills[pid]
+        image = _image_path(pid)
+        if not image:
+            result = 'already exited'
+        elif ntpath.basename(image).lower() != p['exe']:
+            result = 'not killed: pid now belongs to %s' % ntpath.basename(image)
+        elif _terminate(pid):
+            result = 'killed'
+        else:
+            result = 'kill failed'
+        _case_note(p['case'], '%s (pid %s): %s' % (p['exe'], pid, result))
+        _log({'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'detector': p['detector'],
+              'pid': pid, 'exe': p['exe'], 'kill': result, 'case': p['case']})
+        print('[CCDC-HUNT RESPONSE] %s %s (pid %s): %s'
+              % (p['detector'], p['exe'], pid, result), flush=True)
 
 
 def _prune(dq, window, now):
@@ -170,7 +431,11 @@ def _on_connect(event, params, now):
                            '%s (pid %s) connected to %s:%s %d times every %.1fs '
                            '(jitter %.0f%%). cmdline: %s'
                            % (exe, event.get('pid'), dip, dport, len(ts), mean,
-                              jitter * 100, event.get('cmdline')))
+                              jitter * 100, event.get('cmdline')),
+                           pid=event.get('pid'), exe=exe,
+                           context={'destination': '%s:%s' % (dip, dport),
+                                    'intervals_s': [round(i, 1) for i in intervals],
+                                    'cmdline': event.get('cmdline')})
 
     # fan-out to many hosts on auth / admin ports
     if dport in AUTH_PORTS and exe not in FANOUT_IGNORE:
@@ -184,7 +449,10 @@ def _on_connect(event, params, now):
                    '%s (pid %s) reached %d hosts on ports like %s within %ds '
                    '(scanning, spraying or lateral movement). cmdline: %s'
                    % (exe, event.get('pid'), len(hosts), dport, FANOUT_WINDOW,
-                      event.get('cmdline')))
+                      event.get('cmdline')),
+                   pid=event.get('pid'), exe=exe,
+                   context={'hosts': sorted(hosts)[:100], 'port': dport,
+                            'cmdline': event.get('cmdline')})
 
 
 def _on_accept(event, params, now):
@@ -205,7 +473,9 @@ def _on_accept(event, params, now):
         _alert('auth_burst', key, 'Inbound connection burst to authentication port',
                '%s opened %d connections to local port %s within %ds '
                '(password guessing / spraying / brute force?)'
-               % (remote, len(dq), port, AUTH_WINDOW))
+               % (remote, len(dq), port, AUTH_WINDOW),
+               remote=remote, context={'remote': str(remote), 'port': port,
+                                       'connections': len(dq)})
 
 
 def _on_send(event, params, now):
@@ -226,7 +496,10 @@ def _on_send(event, params, now):
                '%s (pid %s) sent %.1f MB to remote hosts (last: %s:%s) within %ds. '
                'cmdline: %s'
                % (exe, event.get('pid'), total / 1048576.0, params.get('dip'),
-                  params.get('dport'), EXFIL_WINDOW, event.get('cmdline')))
+                  params.get('dport'), EXFIL_WINDOW, event.get('cmdline')),
+               pid=event.get('pid'), exe=exe,
+               context={'bytes': total, 'last_destination': '%s:%s' % (
+                   params.get('dip'), params.get('dport')), 'cmdline': event.get('cmdline')})
 
 
 def _on_dns(event, params, now):
@@ -243,7 +516,9 @@ def _on_dns(event, params, now):
     if len(unique) >= DNS_UNIQUE_SUBDOMAINS:
         _alert('dns_volume', key, 'High volume of unique DNS subdomains',
                '%s queried %d unique subdomains of %s within %ds (DNS tunneling?). '
-               'Example: %s' % (exe, len(unique), domain, DNS_WINDOW, name))
+               'Example: %s' % (exe, len(unique), domain, DNS_WINDOW, name),
+               pid=event.get('pid'), exe=exe,
+               context={'domain': domain, 'sample': sorted(unique)[:25]})
 
 
 def _on_process(event, params, now):
@@ -260,7 +535,10 @@ def _on_process(event, params, now):
                'Parent pid %s launched %d distinct discovery tools within %ds: %s. '
                'Latest: %s' % (ppid, len(tools), RECON_WINDOW, ', '.join(tools),
                                params.get('cmdline') or event.get('cmdline')),
-               severity='medium')
+               severity='medium', pid=ppid,
+               exe=_lower(event.get('exe')) if str(event.get('pid')) == str(ppid) else None,
+               context={'tools': tools,
+                        'latest_cmdline': params.get('cmdline') or event.get('cmdline')})
 
 
 def _on_file(event, params, now):
@@ -282,7 +560,9 @@ def _on_file(event, params, now):
                'Latest: %s. cmdline: %s'
                % (exe, event.get('pid'), len(dq), len(dirs), FILE_WINDOW, path,
                   event.get('cmdline')),
-               severity='critical')
+               severity='critical', pid=event.get('pid'), exe=exe,
+               context={'folders': sorted(dirs)[:50], 'latest': path,
+                        'cmdline': event.get('cmdline')})
 
 
 _HANDLERS = {
@@ -300,22 +580,41 @@ _HANDLERS = {
 # Fibratus entry points
 # ----------------------------------------------------------------------------
 def on_init():
+    global _enforce
+    args = [str(a).lower() for a in getattr(sys, 'argv', [])[1:]]
+    if 'enforce' in args:
+        _enforce = True
+    elif 'dry-run' in args or 'dryrun' in args:
+        _enforce = False
     set_filter("evt.name in ('Connect', 'Accept', 'Send', 'QueryDns', "
                "'CreateProcess', 'RenameFile', 'DeleteFile')")
     interval(10)
     print('[CCDC-HUNT] filament loaded; watching Connect/Accept/Send/QueryDns/'
           'CreateProcess/RenameFile/DeleteFile events', flush=True)
+    if _enforce:
+        print('[CCDC-HUNT] response mode: ENFORCE (suspend/kill/quarantine are live)', flush=True)
+    else:
+        print('[CCDC-HUNT] response mode: dry-run (evidence only; add ",enforce" to act)',
+              flush=True)
+    if not os.path.isfile(RESPOND_SCRIPT):
+        print('[CCDC-HUNT] WARNING: %s not found; evidence collection is off' % RESPOND_SCRIPT,
+              flush=True)
 
 
 def on_next_event(event):
     handler = _HANDLERS.get(event.get('name'))
     if handler is None:
         return
-    handler(event, event.get('params') or {}, _now())
+    now = _now()
+    handler(event, event.get('params') or {}, now)
+    if _pending_kills and now - _last_pending_check[0] >= 1.0:
+        _process_pending_kills(now)
 
 
 def on_interval():
     now = _now()
+    if _pending_kills:
+        _process_pending_kills(now)
     for store, window in ((_dns, DNS_WINDOW), (_auth, AUTH_WINDOW),
                           (_fanout, FANOUT_WINDOW), (_recon, RECON_WINDOW),
                           (_files, FILE_WINDOW), (_exfil, EXFIL_WINDOW)):

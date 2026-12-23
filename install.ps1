@@ -5,7 +5,8 @@
 .DESCRIPTION
   Downloads https://github.com/Kelson-Parish/fibratus-filaments, then:
     - copies filaments\ccdc_hunt.py   -> <Fibratus>\Filaments\
-    - copies filaments\test_ccdc_hunt.ps1 -> C:\ProgramData\ccdc-fibratus\
+    - copies filaments\test_ccdc_hunt.ps1 and ccdc_hunt_respond.ps1 (evidence and
+      response helper the filament runs) -> C:\ProgramData\ccdc-fibratus\
     - with -WithRules: copies rules\*.yml -> <Fibratus>\Rules\CCDC\ and
       rules\macros\*.yml -> <Fibratus>\Rules\Macros\, then validates them
     - checks that Fibratus can see the filament
@@ -25,6 +26,12 @@
 .PARAMETER Test
   Same as -Run, and also opens a second window that runs test_ccdc_hunt.ps1.
 
+.PARAMETER Respond
+  With -Run or -Test: start the filament in ENFORCE mode ("ccdc_hunt,enforce"), so it
+  suspends/kills/quarantines as configured in RESPONSES in ccdc_hunt.py. Without it the
+  filament only records evidence and reports what it would have done.
+  -Test -Respond runs only the response test (a throwaway process that should get killed).
+
 .PARAMETER WithRules
   Also install the CCDC detection rules and macros.
 
@@ -37,6 +44,7 @@
 param(
     [switch]$Run,
     [switch]$Test,
+    [switch]$Respond,
     [switch]$WithRules,
     [string]$Source,
     [string]$Branch = 'main'
@@ -120,6 +128,7 @@ function Find-RepoFile([string]$Name) {
 $filamentSrc = Find-RepoFile 'ccdc_hunt.py'
 if (-not $filamentSrc) { throw "ccdc_hunt.py not found in $RepoDir" }
 $testSrc = Find-RepoFile 'test_ccdc_hunt.ps1'
+$helperSrc = Find-RepoFile 'ccdc_hunt_respond.ps1'
 
 # ---------- install the filament ----------
 
@@ -135,6 +144,12 @@ if ($testSrc) {
     Write-Ok "Installed test script -> $TestScript"
 } else {
     Write-Warn 'test_ccdc_hunt.ps1 not found in the repo; skipping.'
+}
+if ($helperSrc) {
+    Copy-Item $helperSrc (Join-Path $ToolsDir 'ccdc_hunt_respond.ps1') -Force
+    Write-Ok "Installed response helper -> $ToolsDir\ccdc_hunt_respond.ps1"
+} else {
+    Write-Warn 'ccdc_hunt_respond.ps1 not found in the repo; the filament will alert but not collect evidence.'
 }
 
 # ---------- optional: rules ----------
@@ -192,7 +207,12 @@ if (-not ($Run -or $Test)) {
     Write-Host ''
     Write-Host 'Next steps:' -ForegroundColor Green
     Write-Host '  Run and self-test the filament (stops the service while it runs):'
-    Write-Host "    & '$PSCommandPath' -Test"
+    if ($PSCommandPath) {
+        Write-Host "    & '$PSCommandPath' -Test"
+    } else {
+        Write-Host "    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/install.ps1))) -Test"
+    }
+    Write-Host '  Hunt with automatic response (suspend/kill/quarantine): add -Run -Respond'
     Write-Host '  Or by hand:'
     Write-Host '    Stop-Service fibratus'
     Write-Host '    fibratus run -f ccdc_hunt            # Ctrl+C to stop; if it hangs, run in another window: Stop-Process -Name fibratus -Force'
@@ -208,9 +228,19 @@ if ($service -and $service.Status -eq 'Running') {
     $svcWasRunning = $true
 }
 
+$filamentArg = 'ccdc_hunt'
+if ($Respond) {
+    $filamentArg = 'ccdc_hunt,enforce'
+    Write-Warn 'ENFORCE mode: the filament will suspend, kill and quarantine processes it flags.'
+} else {
+    Write-Info 'Dry-run mode: evidence is recorded, nothing is suspended or killed (add -Respond to enforce).'
+}
+Write-Info 'Evidence folders: C:\ccdc\ccdc_hunt\cases   Action log: C:\ccdc\ccdc_hunt\actions.jsonl'
+
 if ($Test -and $TestScript) {
     # give the filament ~20s to start before generating activity
-    $cmd = "Start-Sleep 20; & '$TestScript'; Write-Host ''; Read-Host 'Tests finished. Press Enter to close this window'"
+    $testArgs = if ($Respond) { ' -Test respond' } else { '' }
+    $cmd = "Start-Sleep 20; & '$TestScript'$testArgs; Write-Host ''; Read-Host 'Tests finished. Press Enter to close this window'"
     Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd) | Out-Null
     Write-Info 'Opened a second window; it starts the tests in 20 seconds.'
 }
@@ -226,7 +256,7 @@ Write-Info 'Running filament. Watch for [CCDC-HUNT ALERT] lines.'
 Write-Host '[*] Press Q (or Ctrl+C) to stop the filament and turn the Fibratus service back on.' -ForegroundColor Cyan
 $proc = $null
 try {
-    $proc = Start-Process -FilePath $FibratusExe -ArgumentList @('run', '-f', 'ccdc_hunt') -NoNewWindow -PassThru
+    $proc = Start-Process -FilePath $FibratusExe -ArgumentList @('run', '-f', $filamentArg) -NoNewWindow -PassThru
     $interactive = -not [Console]::IsInputRedirected
     while (-not $proc.HasExited) {
         if ($interactive -and [Console]::KeyAvailable) {

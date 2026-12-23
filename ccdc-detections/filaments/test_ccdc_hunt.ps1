@@ -20,9 +20,12 @@
   powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1 -Test dns
+.EXAMPLE
+  # with the filament running as `fibratus run -f "ccdc_hunt,enforce"`:
+  powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1 -Test respond
 #>
 param(
-    [ValidateSet('all', 'recon', 'files', 'dns', 'beacon', 'fanout', 'auth', 'exfil')]
+    [ValidateSet('all', 'recon', 'files', 'dns', 'beacon', 'fanout', 'auth', 'exfil', 'respond')]
     [string]$Test = 'all',
 
     # Address the filament should treat as remote. Defaults to this VM's own LAN IP.
@@ -184,13 +187,55 @@ function Test-Exfil([string]$IP, [bool]$Local, [int]$RemotePort) {
     }
 }
 
+function Test-Respond {
+    Write-Step 'response (needs the filament in enforce mode)' 'Mass file rename/delete, then a [CCDC-HUNT RESPONSE] line: suspended, then killed'
+    $dir = Join-Path $env:TEMP 'ccdc_hunt_respond_test'
+    # A separate, throwaway PowerShell that keeps renaming files, so the filament can kill it
+    $code = @"
+`$root = '$dir'
+New-Item -ItemType Directory -Force -Path `$root | Out-Null
+`$files = foreach (`$d in 1..15) {
+    `$p = Join-Path `$root "folder`$d"
+    New-Item -ItemType Directory -Force -Path `$p | Out-Null
+    foreach (`$i in 1..10) { `$f = Join-Path `$p "doc`$i.txt"; [IO.File]::WriteAllText(`$f, 'x'); `$f }
+}
+`$end = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt `$end) {
+    foreach (`$f in `$files) { [IO.File]::Move(`$f, "`$f.locked"); [IO.File]::Move("`$f.locked", `$f) }
+}
+"@
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $child = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', $enc) -WindowStyle Minimized -PassThru
+    $null = $child.Handle   # keeps ExitCode readable after the process ends
+    Write-Host "Started a throwaway powershell.exe (pid $($child.Id)) that renames files for up to 90s."
+    if (-not $child.WaitForExit(75000)) {
+        Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue
+        Write-Host 'FAIL: it was still running after 75s, so it was not killed. Is the filament running with ",enforce"?' -ForegroundColor Red
+    } elseif ($child.ExitCode -eq 0xCCDC) {
+        Write-Host 'PASS: the filament suspended and killed it (exit code 0xCCDC).' -ForegroundColor Green
+    } else {
+        Write-Host "It exited with code $($child.ExitCode), not 0xCCDC, so something else ended it." -ForegroundColor Yellow
+    }
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+
+    $cases = 'C:\ccdc\ccdc_hunt\cases'
+    $case = Get-ChildItem $cases -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like "*_file_burst_$($child.Id)" } | Select-Object -First 1
+    if (-not $case) { Write-Host "No evidence folder for pid $($child.Id) under $cases." -ForegroundColor Red; return }
+    $summary = Join-Path $case.FullName 'summary.txt'
+    for ($i = 0; $i -lt 60 -and -not (Test-Path $summary); $i++) { Start-Sleep -Seconds 1 }
+    Write-Host "Evidence folder: $($case.FullName)" -ForegroundColor Green
+    Get-Content $summary -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+}
+
 if (-not $TargetIP -and $Test -in @('all', 'beacon', 'auth', 'exfil')) { $TargetIP = Get-OwnIP }
 if ($TargetIP) { Write-Host "Using $TargetIP as the 'remote' address." }
 $ownIPs = @(Get-NetIPAddress -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress)
 $TargetIsLocal = (-not $TargetIP) -or $TargetIP -like '127.*' -or $TargetIP -eq '::1' -or ($ownIPs -contains $TargetIP)
 
 $ran = @()
-foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon')) {
+foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon', 'respond')) {
+    if ($Test -eq 'all' -and $t -eq 'respond') { continue }   # only on request: it needs enforce mode
     if ($Test -ne 'all' -and $Test -ne $t) { continue }
     try {
         switch ($t) {
@@ -201,6 +246,7 @@ foreach ($t in @('recon', 'files', 'dns', 'fanout', 'auth', 'exfil', 'beacon')) 
             'auth'   { Test-Auth $TargetIP $TargetIsLocal }
             'exfil'  { Test-Exfil $TargetIP $TargetIsLocal $Port }
             'beacon' { Test-Beacon $TargetIP $TargetIsLocal $Port }
+            'respond' { Test-Respond }
         }
         $ran += $t
     } catch {

@@ -6,6 +6,7 @@ Custom Fibratus detections for the 28 attacker behaviors in [rules.md](rules.md)
 rules/                 59 detection rules (YAML), loaded by the Fibratus service (the EDR)
 rules/macros/          ccdc_macros.yml: shared lists and macros used by the rules
 filaments/ccdc_hunt.py Python filament for the counting, rate and periodicity detections rules can't express
+filaments/ccdc_hunt_respond.ps1  evidence + response helper the filament launches for each alert
 filaments/test_ccdc_hunt.ps1  harmless activity that should trip every filament detector
 ../install.ps1         one-shot installer at the repo root (downloads this repo and installs into Fibratus)
 ```
@@ -25,7 +26,7 @@ irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/inst
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -WithRules
 ```
 
-`-Run` runs the filament without the test. `-Source C:\path\to\repo` installs from a local copy instead of downloading. The repo has to be public for the download to work.
+`-Run` runs the filament without the test. Add `-Respond` to `-Run` to hunt with automatic response, or to `-Test` to check that response works (see [Filament response](#filament-response)). `-Source C:\path\to\repo` installs from a local copy instead of downloading. The repo has to be public for the download to work.
 
 ## Rules vs. filaments
 
@@ -118,6 +119,36 @@ action:
 * `ccdc_18_service_control_manager_spawned_suspicious_process`
 * `ccdc_09_remote_thread_created_by_suspicious_process`
 * `ccdc_27_web_server_spawned_shell_or_recon` (test first so you don't kill a scored service)
+
+Don't use the `isolate` action: it cuts the host off the network, which counts as blocking and takes scored services down.
+
+## Filament response
+
+Every filament alert gets an evidence folder, `C:\ccdc\ccdc_hunt\cases\<time>_<detector>_<pid>\`. Start with `summary.txt`. The folder also holds:
+
+* `process.json`: the process, its parent chain, its children and other processes of the same user
+* `network.txt`, `modules.txt`
+* `binary.txt` (SHA256, signature) and `binary.zip`
+* `persistence.txt`: services, scheduled tasks, Run keys and WMI consumers that start the binary
+* for auth bursts, `logons.txt`: successful and failed logons from the attacking IP, with the accounts that got in flagged
+* `undo.ps1`: reverses every change made for that case
+
+Every action is also appended to `C:\ccdc\ccdc_hunt\actions.jsonl`.
+
+Actions run only in **enforce** mode (`fibratus run -f "ccdc_hunt,enforce"`, or the installer's `-Run -Respond`). Otherwise the filament prints `dry-run: would ...`. Nothing ever blocks an IP.
+
+| Detector | Enforce-mode default (`RESPONSES` in `ccdc_hunt.py`) |
+|---|---|
+| file_burst, exfil, beacon, dns_volume | **suspend** immediately, collect evidence, **kill** (exit code `0xCCDC`), **quarantine** |
+| fanout, recon_burst, auth_burst | evidence only |
+
+* **Suspend** freezes the process at once. It stays in memory while evidence is collected, and the kill follows within 20 seconds.
+* **Quarantine** zips the program into `C:\ccdc\ccdc_hunt\quarantine\`, deletes the original, and disables any service, scheduled task or Run key that launches it. It is skipped for programs under Windows or Program Files, so `powershell.exe` is killed but never quarantined.
+* **Disable account** disables the account the process ran as. It is off until you list detectors in `DISABLE_USER`. Fill in `PROTECTED_ACCOUNTS` with every team and scoring account first. SYSTEM, service accounts and the built-in RID-500 Administrator are always skipped.
+* **Safety:** a process is only touched after its PID is re-checked to still be the same program. Anything in `PROTECTED_PROCESSES` is never touched, including system processes, Fibratus itself and scored services like `w3wp.exe`, `sqlservr.exe` and `dns.exe`.
+* **Undo a suspend-only action:** `C:\ProgramData\ccdc-fibratus\ccdc_hunt_respond.ps1 -Resume -ProcessId <pid>`.
+
+Run dry-run on a normal box first. Anything that would have been killed by mistake goes in the detector's ignore list or in `PROTECTED_PROCESSES`. To prove enforce mode works, run the installer with `-Test -Respond`. It starts a throwaway PowerShell that mass-renames files, and passes if the filament kills it with exit code `0xCCDC`.
 
 ## Lab checks before game day
 

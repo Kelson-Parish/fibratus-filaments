@@ -205,4 +205,4 @@ Use a clean member server and a domain controller.
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
 ```
 
-Add `-WithRules` to also install the rules. See [ccdc-detections/README.md](ccdc-detections/README.md).
+Add `-WithRules` to also install the rules. Add `-Run -Respond` to hunt with automatic response: suspend, kill and quarantine, plus an evidence folder per alert in `C:\ccdc\ccdc_hunt\cases`. See [ccdc-detections/README.md](ccdc-detections/README.md).
