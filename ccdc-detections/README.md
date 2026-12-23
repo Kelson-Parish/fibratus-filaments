@@ -32,8 +32,6 @@ Get-FibratusCase -Latest
 
 **In competition:** `Install-Fibratus` on each box, then `Start-FibratusHunt -Respond` for a hunting window.
 
-For the PR, `load-test-module.ps1 -OutPath <public-ccdc-resources>\windows` writes the patched module folder instead of installing it. The PR also has to rebuild `WindowsHardening.zip`.
-
 ## Before the competition
 
 1. **Set your subnets** in `rules/macros/ccdc_macros.yml` (`ccdc_remote_dip`) and `filaments/ccdc_hunt.py` (`TEAM_SUBNETS`). Until then, traffic between your own boxes counts as remote and the network detections get noisy.
