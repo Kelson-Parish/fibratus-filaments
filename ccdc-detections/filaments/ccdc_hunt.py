@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict, deque
+from contextlib import contextmanager
 
 # ----------------------------------------------------------------------------
 # Tunables. EDIT TEAM_SUBNETS before the competition.
@@ -148,18 +149,19 @@ KILL_EXIT_CODE = 0xCCDC            # exit code given to processes this filament 
 # State
 # ----------------------------------------------------------------------------
 _team_nets = [ipaddress.ip_network(n) for n in TEAM_SUBNETS]
-_last_alert = {}
-_beacons = defaultdict(lambda: deque(maxlen=BEACON_MIN_CONNECTIONS + 4))
-_dns = defaultdict(deque)          # (exe, domain) -> deque[(t, subdomain)]
-_auth = defaultdict(deque)         # remote ip -> deque[t]
-_fanout = defaultdict(deque)       # (pid, exe) -> deque[(t, dip)]
-_recon = defaultdict(deque)        # ppid -> deque[(t, tool)]
-_files = defaultdict(deque)        # (pid, exe) -> deque[(t, dir)]
-_exfil = defaultdict(deque)        # (pid, exe) -> deque[(t, bytes)]
+_last_alert = {}                   # (detector, key) -> time of last alert
+_beacons = defaultdict(lambda: deque(maxlen=BEACON_MIN_CONNECTIONS + 4))  # key -> [t]
+_dns = defaultdict(deque)          # (exe, domain) -> [(t, subdomain)]
+_auth = defaultdict(deque)         # (remote ip, port) -> [(t, None)]
+_fanout = defaultdict(deque)       # (pid, exe) -> [(t, dip)]
+_recon = defaultdict(deque)        # ppid -> [(t, tool)]
+_files = defaultdict(deque)        # (pid, exe) -> [(t, folder)]
+_exfil = defaultdict(deque)        # (pid, exe) -> [(t, bytes)]
+_WINDOWS = ((_dns, DNS_WINDOW), (_auth, AUTH_WINDOW), (_fanout, FANOUT_WINDOW),
+            (_recon, RECON_WINDOW), (_files, FILE_WINDOW), (_exfil, EXFIL_WINDOW))
 _enforce = RESPONSE_MODE == 'enforce'
 _pending_kills = {}                # pid -> dict(exe, deadline, marker, case, detector)
-_last_pending_check = [0.0]
-_winapi = []
+_last_pending_check = 0.0
 
 
 def _now():
@@ -170,9 +172,11 @@ def _lower(value):
     return str(value).lower() if value is not None else ''
 
 
+def _stamp(fmt='%Y-%m-%d %H:%M:%S'):
+    return time.strftime(fmt)
+
+
 def _is_remote(ip):
-    if ip is None:
-        return False
     try:
         addr = ipaddress.ip_address(str(ip))
     except ValueError:
@@ -182,21 +186,25 @@ def _is_remote(ip):
     return not any(addr in net for net in _team_nets if addr.version == net.version)
 
 
+def _slide(store, key, item, window, now):
+    """Append (now, item) to store[key], drop entries older than window, return the deque."""
+    dq = store[key]
+    dq.append((now, item))
+    while dq and now - dq[0][0] > window:
+        dq.popleft()
+    return dq
+
+
 def _alert(detector, key, title, text, severity='high', pid=None, exe=None,
            remote=None, context=None):
     now = _now()
-    k = (detector, key)
-    if now - _last_alert.get(k, 0) < ALERT_COOLDOWN:
+    if now - _last_alert.get((detector, key), 0) < ALERT_COOLDOWN:
         return
-    _last_alert[k] = now
+    _last_alert[(detector, key)] = now
     # console line so alerts are visible while `fibratus run -f ccdc_hunt` is open
     print('[CCDC-HUNT ALERT] [%s] %s | %s' % (severity.upper(), title, text), flush=True)
-    emit_alert(
-        'CCDC hunt - ' + title,
-        text,
-        severity=severity,
-        tags=['ccdc', 'ccdc-hunt', detector],
-    )
+    emit_alert('CCDC hunt - ' + title, text, severity=severity,
+               tags=['ccdc', 'ccdc-hunt', detector])
     try:
         _respond(detector, title, text, severity, pid, exe, remote, context or {})
     except Exception as e:  # a response bug must never stop detection
@@ -204,129 +212,81 @@ def _alert(detector, key, title, text, severity='high', pid=None, exe=None,
 
 
 # ----------------------------------------------------------------------------
-# Response helpers
+# Process control (Win32 through ctypes)
 # ----------------------------------------------------------------------------
-_QUERY, _SUSPEND, _TERMINATE = 0x1000, 0x0800, 0x0001
-
-
 def _load_ctypes():
     """Import ctypes inside Fibratus's embedded Python.
 
-    Fibratus sets the module search path to <Fibratus>\\Python\\python37.zip only, so the
-    compiled modules next to that zip (_ctypes.pyd and friends) are not importable until
-    that folder is added to sys.path. Returns the ctypes module, or None if it still
-    cannot be loaded; the response code then falls back to the PowerShell helper.
+    Fibratus sets the module search path to <Fibratus>\\Python\\python37.zip only, so
+    _ctypes.pyd, which sits next to that zip, is not importable until its folder is on
+    sys.path. Returns None if ctypes still cannot load: alerts and evidence keep working,
+    process actions are skipped.
     """
-    candidates = [os.path.dirname(p) for p in sys.path if p.lower().endswith('.zip')]
-    exe_dir = os.path.dirname(getattr(sys, 'executable', '') or '')
-    if exe_dir:
-        candidates.append(os.path.join(exe_dir, '..', 'Python'))
-    candidates.append(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'),
-                                   'Fibratus', 'Python'))
-    for d in candidates:
-        d = os.path.normpath(d)
+    dirs = [os.path.dirname(p) for p in sys.path if p.lower().endswith('.zip')]
+    dirs.append(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'),
+                             'Fibratus', 'Python'))
+    for d in map(os.path.normpath, dirs):
         if os.path.isfile(os.path.join(d, '_ctypes.pyd')) and d not in sys.path:
             sys.path.append(d)
     try:
         import ctypes as mod
-        mod.WinDLL('kernel32')
-        return mod
-    except Exception:
-        return None
-
-
-ctypes = _load_ctypes()
-
-
-def _win():
-    if not _winapi:
-        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-        k32.OpenProcess.restype = ctypes.c_void_p
-        k32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
-        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        k32 = mod.WinDLL('kernel32', use_last_error=True)
+        k32.OpenProcess.restype = mod.c_void_p
+        k32.OpenProcess.argtypes = (mod.c_uint32, mod.c_int, mod.c_uint32)
+        k32.CloseHandle.argtypes = (mod.c_void_p,)
         k32.QueryFullProcessImageNameW.argtypes = (
-            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32))
-        k32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
-        ntdll = ctypes.WinDLL('ntdll')
-        ntdll.NtSuspendProcess.argtypes = (ctypes.c_void_p,)
-        ntdll.NtSuspendProcess.restype = ctypes.c_long
-        _winapi.extend((k32, ntdll))
-    return _winapi[0], _winapi[1]
-
-
-def _image_name_tasklist(pid):
-    """Fallback when ctypes is unavailable: the image *name* (no folder) from tasklist."""
-    exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tasklist.exe')
-    try:
-        out = subprocess.run([exe, '/FI', 'PID eq %d' % int(pid), '/FO', 'CSV', '/NH'],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=10,
-                             creationflags=0x08000000).stdout
+            mod.c_void_p, mod.c_uint32, mod.c_wchar_p, mod.POINTER(mod.c_uint32))
+        k32.TerminateProcess.argtypes = (mod.c_void_p, mod.c_uint32)
+        ntdll = mod.WinDLL('ntdll')
+        ntdll.NtSuspendProcess.argtypes = (mod.c_void_p,)
+        ntdll.NtSuspendProcess.restype = mod.c_long
+        return mod, k32, ntdll
     except Exception:
-        return None
-    for line in out.decode('mbcs', 'replace').splitlines():
-        line = line.strip()
-        if line.startswith('"'):  # "INFO: No tasks ..." means the pid is gone
-            return line.split('","')[0].strip('"') or None
-    return None
+        return None, None, None
+
+
+ctypes, _k32, _ntdll = _load_ctypes()
+_QUERY, _SUSPEND, _TERMINATE = 0x1000, 0x0800, 0x0001
+
+
+@contextmanager
+def _handle(pid, access):
+    """Open a process handle (None if the pid is gone or access is denied)."""
+    h = _k32.OpenProcess(access, False, int(pid))
+    try:
+        yield h
+    finally:
+        if h:
+            _k32.CloseHandle(h)
 
 
 def _image_path(pid):
-    if ctypes is None:
-        return _image_name_tasklist(pid)
-    k32, _ = _win()
-    h = k32.OpenProcess(_QUERY, False, int(pid))
-    if not h:
-        return None
-    try:
+    with _handle(pid, _QUERY) as h:
+        if not h:
+            return None
         buf = ctypes.create_unicode_buffer(1024)
         size = ctypes.c_uint32(len(buf))
-        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-            return buf.value
-        return None
-    finally:
-        k32.CloseHandle(h)
+        return buf.value if _k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
 
 
 def _suspend(pid):
-    """True if suspended, 'requested' if handed to the helper, False on failure."""
-    if ctypes is None:
-        return 'requested' if _run_helper(['-Suspend', '-ProcessId', str(int(pid))]) else False
-    k32, ntdll = _win()
-    h = k32.OpenProcess(_SUSPEND, False, int(pid))
-    if not h:
-        return False
-    try:
-        return ntdll.NtSuspendProcess(h) == 0
-    finally:
-        k32.CloseHandle(h)
+    with _handle(pid, _SUSPEND) as h:
+        return bool(h) and _ntdll.NtSuspendProcess(h) == 0
 
 
-def _terminate(pid, expect=None, case=None):
-    """True if killed, 'requested' if handed to the helper, False on failure."""
-    if ctypes is None:
-        args = ['-Kill', '-ProcessId', str(int(pid))]
-        if expect:
-            args += ['-ExpectName', expect]
-        if case:
-            args += ['-CaseDir', case]
-        return 'requested' if _run_helper(args) else False
-    k32, _ = _win()
-    h = k32.OpenProcess(_TERMINATE, False, int(pid))
-    if not h:
-        return False
-    try:
-        return bool(k32.TerminateProcess(h, KILL_EXIT_CODE))
-    finally:
-        k32.CloseHandle(h)
+def _terminate(pid):
+    with _handle(pid, _TERMINATE) as h:
+        return bool(h) and bool(_k32.TerminateProcess(h, KILL_EXIT_CODE))
 
 
 def _check_target(pid, exe):
     """Return (image_path, None) if pid may be acted on, else (None, reason)."""
+    if ctypes is None:
+        return None, 'ctypes did not load in the Fibratus Python'
     try:
         pid = int(pid)
     except (TypeError, ValueError):
-        return None, 'no process id'
+        return None, 'no local process'
     if pid <= 4 or pid in (os.getpid(), os.getppid()):
         return None, 'pid %d is the system or Fibratus itself' % pid
     image = _image_path(pid)
@@ -340,78 +300,68 @@ def _check_target(pid, exe):
     return image, None
 
 
+# ----------------------------------------------------------------------------
+# Response: evidence folder, suspend, delayed kill
+# ----------------------------------------------------------------------------
+def _append(path, line):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except OSError:
+        pass
+
+
 def _log(record):
-    try:
-        os.makedirs(CCDC_DIR, exist_ok=True)
-        with open(os.path.join(CCDC_DIR, 'actions.jsonl'), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, default=str) + '\n')
-    except OSError:
-        pass
+    _append(os.path.join(CCDC_DIR, 'actions.jsonl'), json.dumps(record, default=str))
 
 
-def _case_note(case, line):
-    try:
-        with open(os.path.join(case, 'response.txt'), 'a', encoding='utf-8') as f:
-            f.write('%s  %s\n' % (time.strftime('%H:%M:%S'), line))
-    except OSError:
-        pass
-
-
-def _run_helper(args):
+def _launch_helper(case):
+    """Start the PowerShell evidence/response helper for a case, hidden and detached."""
     if not os.path.isfile(RESPOND_SCRIPT):
         return False
     ps = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
                       r'System32\WindowsPowerShell\v1.0\powershell.exe')
     subprocess.Popen(
         [ps, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-         '-WindowStyle', 'Hidden', '-File', RESPOND_SCRIPT] + list(args),
+         '-WindowStyle', 'Hidden', '-File', RESPOND_SCRIPT, '-CaseDir', case],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=0x08000000)  # CREATE_NO_WINDOW
     return True
 
 
-def _launch_helper(case):
-    return _run_helper(['-CaseDir', case])
-
-
 def _respond(detector, title, text, severity, pid, exe, remote, context):
-    now = _now()
     target = pid if pid is not None else str(remote or 'na').replace(':', '-')
-    case = os.path.join(CCDC_DIR, 'cases', '%s_%s_%s' % (
-        time.strftime('%Y%m%d-%H%M%S'), detector, target))
+    case = os.path.join(CCDC_DIR, 'cases', '%s_%s_%s' % (_stamp('%Y%m%d-%H%M%S'), detector, target))
     planned = set(RESPONSES.get(detector, ()))
     if detector in DISABLE_USER:
         planned.add('disable_user')
     done, notes, image = [], [], None
 
     if planned:
-        image, why = _check_target(pid, exe) if pid is not None else (None, 'no local process')
+        image, why = _check_target(pid, exe)
         if why:
             notes.append('no process action: ' + why)
             planned = set()
 
-    if planned & {'suspend', 'kill'}:
-        if not _enforce:
-            notes.append('dry-run: would suspend%s' % (' then kill' if 'kill' in planned else ''))
+    if not _enforce:
+        if planned & {'suspend', 'kill'}:
+            notes.append('dry-run: would suspend' + (' then kill' if 'kill' in planned else ''))
+        later = sorted(planned & {'quarantine', 'disable_user'})
+        if later:
+            notes.append('dry-run: would ' + ' and '.join(later))
+    elif planned & {'suspend', 'kill'}:
+        if _suspend(pid):
+            done.append('suspended')
         else:
-            r = _suspend(pid)
-            if r is True:
-                done.append('suspended')
-            elif r:
-                notes.append('suspend handed to PowerShell helper (ctypes unavailable)')
-            else:
-                notes.append('suspend failed')
-    later = sorted(planned & {'quarantine', 'disable_user'})
-    if later and not _enforce:
-        notes.append('dry-run: would ' + ' and '.join(later))
+            notes.append('suspend failed')
 
     alert = {
-        'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'detector': detector, 'title': title,
-        'text': text, 'severity': severity, 'pid': pid, 'exe': exe, 'image': image,
+        'time': _stamp(), 'detector': detector, 'title': title, 'text': text,
+        'severity': severity, 'pid': pid, 'exe': exe, 'image': image,
         'remote': str(remote) if remote is not None else None, 'context': context,
         'enforce': _enforce, 'planned': sorted(planned), 'done': done, 'notes': notes,
         'protected_accounts': sorted(PROTECTED_ACCOUNTS), 'ccdc_dir': CCDC_DIR,
-        'kill_exit_code': KILL_EXIT_CODE,
     }
     launched = False
     try:
@@ -424,25 +374,25 @@ def _respond(detector, title, text, severity, pid, exe, remote, context):
     except OSError as e:
         notes.append('could not write evidence folder: %s' % e)
 
-    if 'kill' in planned and _enforce:
+    if _enforce and 'kill' in planned:
+        # kill once the helper writes evidence.done, or after KILL_DELAY at the latest
         _pending_kills[int(pid)] = {
             'exe': ntpath.basename(image).lower(), 'case': case, 'detector': detector,
             'marker': os.path.join(case, 'evidence.done'),
-            'deadline': now + (KILL_DELAY if launched else 0)}
-        if not launched:
-            _process_pending_kills(now)
+            'deadline': _now() + (KILL_DELAY if launched else 0)}
+        _process_pending_kills(_now())
 
     _log({'time': alert['time'], 'detector': detector, 'pid': pid, 'exe': exe,
-          'remote': alert['remote'], 'enforce': _enforce, 'planned': sorted(planned),
+          'remote': alert['remote'], 'enforce': _enforce, 'planned': alert['planned'],
           'done': done, 'notes': notes, 'case': case})
-    summary = ', '.join(done + notes) or 'evidence only'
-    print('[CCDC-HUNT RESPONSE] %s: %s | evidence: %s' % (detector, summary, case), flush=True)
+    print('[CCDC-HUNT RESPONSE] %s: %s | evidence: %s'
+          % (detector, ', '.join(done + notes) or 'evidence only', case), flush=True)
 
 
 def _process_pending_kills(now):
-    _last_pending_check[0] = now
-    for pid in list(_pending_kills):
-        p = _pending_kills[pid]
+    global _last_pending_check
+    _last_pending_check = now
+    for pid, p in list(_pending_kills.items()):
         if now < p['deadline'] and not os.path.exists(p['marker']):
             continue
         del _pending_kills[pid]
@@ -452,77 +402,49 @@ def _process_pending_kills(now):
         elif ntpath.basename(image).lower() != p['exe']:
             result = 'not killed: pid now belongs to %s' % ntpath.basename(image)
         else:
-            r = _terminate(pid, p['exe'], p['case'])
-            if r is True:
-                result = 'killed'
-            elif r:
-                result = 'kill handed to PowerShell helper (result in response.txt)'
-            else:
-                result = 'kill failed'
-        _case_note(p['case'], '%s (pid %s): %s' % (p['exe'], pid, result))
-        _log({'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'detector': p['detector'],
-              'pid': pid, 'exe': p['exe'], 'kill': result, 'case': p['case']})
-        print('[CCDC-HUNT RESPONSE] %s %s (pid %s): %s'
-              % (p['detector'], p['exe'], pid, result), flush=True)
-
-
-def _prune(dq, window, now):
-    while dq and now - (dq[0][0] if isinstance(dq[0], tuple) else dq[0]) > window:
-        dq.popleft()
-
-
-def _base_domain(name):
-    labels = name.rstrip('.').split('.')
-    if len(labels) < 3:
-        return None, None
-    return '.'.join(labels[-2:]), '.'.join(labels[:-2])
+            result = 'killed' if _terminate(pid) else 'kill failed'
+        line = '%s (pid %s): %s' % (p['exe'], pid, result)
+        _append(os.path.join(p['case'], 'response.txt'), '%s  %s' % (_stamp('%H:%M:%S'), line))
+        _log({'time': _stamp(), 'detector': p['detector'], 'pid': pid, 'exe': p['exe'],
+              'kill': result, 'case': p['case']})
+        print('[CCDC-HUNT RESPONSE] %s %s' % (p['detector'], line), flush=True)
 
 
 # ----------------------------------------------------------------------------
 # Detectors
 # ----------------------------------------------------------------------------
 def _on_connect(event, params, now):
-    exe = _lower(event.get('exe'))
+    exe, pid, cmd = _lower(event.get('exe')), event.get('pid'), event.get('cmdline')
     dip, dport = params.get('dip'), params.get('dport')
 
-    # beaconing
+    # beaconing: many connections to one host:port at a steady interval
     if exe not in BEACON_IGNORE and _is_remote(dip):
         key = (exe, str(dip), dport)
         times = _beacons[key]
         times.append(now)
         if len(times) >= BEACON_MIN_CONNECTIONS:
-            ts = list(times)
-            intervals = [b - a for a, b in zip(ts, ts[1:])]
+            intervals = [b - a for a, b in zip(times, list(times)[1:])]
             mean = statistics.mean(intervals)
-            if BEACON_MIN_INTERVAL <= mean <= BEACON_MAX_INTERVAL:
-                jitter = statistics.pstdev(intervals) / mean
-                if jitter <= BEACON_MAX_JITTER:
-                    _alert('beacon', key, 'Possible C2 beaconing',
-                           '%s (pid %s) connected to %s:%s %d times every %.1fs '
-                           '(jitter %.0f%%). cmdline: %s'
-                           % (exe, event.get('pid'), dip, dport, len(ts), mean,
-                              jitter * 100, event.get('cmdline')),
-                           pid=event.get('pid'), exe=exe,
-                           context={'destination': '%s:%s' % (dip, dport),
-                                    'intervals_s': [round(i, 1) for i in intervals],
-                                    'cmdline': event.get('cmdline')})
+            jitter = statistics.pstdev(intervals) / mean if mean else 1.0
+            if BEACON_MIN_INTERVAL <= mean <= BEACON_MAX_INTERVAL and jitter <= BEACON_MAX_JITTER:
+                _alert('beacon', key, 'Possible C2 beaconing',
+                       '%s (pid %s) connected to %s:%s %d times every %.1fs (jitter %.0f%%). '
+                       'cmdline: %s' % (exe, pid, dip, dport, len(times), mean, jitter * 100, cmd),
+                       pid=pid, exe=exe,
+                       context={'destination': '%s:%s' % (dip, dport),
+                                'intervals_s': [round(i, 1) for i in intervals], 'cmdline': cmd})
 
-    # fan-out to many hosts on auth / admin ports
+    # fan-out: one process reaching many hosts on auth / admin ports
     if dport in AUTH_PORTS and exe not in FANOUT_IGNORE:
-        key = (event.get('pid'), exe)
-        dq = _fanout[key]
-        dq.append((now, str(dip)))
-        _prune(dq, FANOUT_WINDOW, now)
-        hosts = {d for _, d in dq}
+        key = (pid, exe)
+        hosts = {d for _, d in _slide(_fanout, key, str(dip), FANOUT_WINDOW, now)}
         if len(hosts) >= FANOUT_HOSTS:
             _alert('fanout', key, 'Process connecting to many hosts on auth/admin ports',
                    '%s (pid %s) reached %d hosts on ports like %s within %ds '
                    '(scanning, spraying or lateral movement). cmdline: %s'
-                   % (exe, event.get('pid'), len(hosts), dport, FANOUT_WINDOW,
-                      event.get('cmdline')),
-                   pid=event.get('pid'), exe=exe,
-                   context={'hosts': sorted(hosts)[:100], 'port': dport,
-                            'cmdline': event.get('cmdline')})
+                   % (exe, pid, len(hosts), dport, FANOUT_WINDOW, cmd),
+                   pid=pid, exe=exe,
+                   context={'hosts': sorted(hosts)[:100], 'port': dport, 'cmdline': cmd})
 
 
 def _on_accept(event, params, now):
@@ -533,60 +455,49 @@ def _on_accept(event, params, now):
         remote, port = params.get('dip'), sport
     else:
         return
-    if remote is None or not _is_remote(remote):
+    if not _is_remote(remote):
         return
     key = (str(remote), port)
-    dq = _auth[key]
-    dq.append(now)
-    _prune(dq, AUTH_WINDOW, now)
-    if len(dq) >= AUTH_CONNECTIONS:
+    count = len(_slide(_auth, key, None, AUTH_WINDOW, now))
+    if count >= AUTH_CONNECTIONS:
         _alert('auth_burst', key, 'Inbound connection burst to authentication port',
                '%s opened %d connections to local port %s within %ds '
-               '(password guessing / spraying / brute force?)'
-               % (remote, len(dq), port, AUTH_WINDOW),
-               remote=remote, context={'remote': str(remote), 'port': port,
-                                       'connections': len(dq)})
+               '(password guessing / spraying / brute force?)' % (remote, count, port, AUTH_WINDOW),
+               remote=remote, context={'remote': str(remote), 'port': port, 'connections': count})
 
 
 def _on_send(event, params, now):
-    exe = _lower(event.get('exe'))
+    exe, pid = _lower(event.get('exe')), event.get('pid')
+    dest = '%s:%s' % (params.get('dip'), params.get('dport'))
     if exe in EXFIL_IGNORE or not _is_remote(params.get('dip')):
         return
     try:
         size = int(params.get('size') or 0)
     except (TypeError, ValueError):
         return
-    key = (event.get('pid'), exe)
-    dq = _exfil[key]
-    dq.append((now, size))
-    _prune(dq, EXFIL_WINDOW, now)
-    total = sum(s for _, s in dq)
+    key = (pid, exe)
+    total = sum(s for _, s in _slide(_exfil, key, size, EXFIL_WINDOW, now))
     if total >= EXFIL_BYTES:
         _alert('exfil', key, 'Large outbound data transfer',
-               '%s (pid %s) sent %.1f MB to remote hosts (last: %s:%s) within %ds. '
-               'cmdline: %s'
-               % (exe, event.get('pid'), total / 1048576.0, params.get('dip'),
-                  params.get('dport'), EXFIL_WINDOW, event.get('cmdline')),
-               pid=event.get('pid'), exe=exe,
-               context={'bytes': total, 'last_destination': '%s:%s' % (
-                   params.get('dip'), params.get('dport')), 'cmdline': event.get('cmdline')})
+               '%s (pid %s) sent %.1f MB to remote hosts (last: %s) within %ds. cmdline: %s'
+               % (exe, pid, total / 1048576.0, dest, EXFIL_WINDOW, event.get('cmdline')),
+               pid=pid, exe=exe,
+               context={'bytes': total, 'last_destination': dest, 'cmdline': event.get('cmdline')})
 
 
 def _on_dns(event, params, now):
-    name = _lower(params.get('name'))
-    domain, sub = _base_domain(name)
-    if not domain or name.endswith('.arpa'):
+    name = _lower(params.get('name')).rstrip('.')
+    labels = name.split('.')
+    if len(labels) < 3 or name.endswith('.arpa'):
         return
+    domain, sub = '.'.join(labels[-2:]), '.'.join(labels[:-2])
     exe = _lower(event.get('exe'))
     key = (exe, domain)
-    dq = _dns[key]
-    dq.append((now, sub))
-    _prune(dq, DNS_WINDOW, now)
-    unique = {s for _, s in dq}
+    unique = {s for _, s in _slide(_dns, key, sub, DNS_WINDOW, now)}
     if len(unique) >= DNS_UNIQUE_SUBDOMAINS:
         _alert('dns_volume', key, 'High volume of unique DNS subdomains',
-               '%s queried %d unique subdomains of %s within %ds (DNS tunneling?). '
-               'Example: %s' % (exe, len(unique), domain, DNS_WINDOW, name),
+               '%s queried %d unique subdomains of %s within %ds (DNS tunneling?). Example: %s'
+               % (exe, len(unique), domain, DNS_WINDOW, name),
                pid=event.get('pid'), exe=exe,
                context={'domain': domain, 'sample': sorted(unique)[:25]})
 
@@ -596,41 +507,32 @@ def _on_process(event, params, now):
     if child not in RECON_TOOLS:
         return
     ppid = params.get('ppid') or event.get('ppid')
-    dq = _recon[ppid]
-    dq.append((now, child))
-    _prune(dq, RECON_WINDOW, now)
-    tools = sorted({t for _, t in dq})
+    cmd = params.get('cmdline') or event.get('cmdline')
+    tools = sorted({t for _, t in _slide(_recon, ppid, child, RECON_WINDOW, now)})
     if len(tools) >= RECON_DISTINCT_TOOLS:
+        # the parent's name is only known when the event comes from the parent itself
+        parent_exe = _lower(event.get('exe')) if str(event.get('pid')) == str(ppid) else None
         _alert('recon_burst', ppid, 'Burst of discovery commands',
-               'Parent pid %s launched %d distinct discovery tools within %ds: %s. '
-               'Latest: %s' % (ppid, len(tools), RECON_WINDOW, ', '.join(tools),
-                               params.get('cmdline') or event.get('cmdline')),
-               severity='medium', pid=ppid,
-               exe=_lower(event.get('exe')) if str(event.get('pid')) == str(ppid) else None,
-               context={'tools': tools,
-                        'latest_cmdline': params.get('cmdline') or event.get('cmdline')})
+               'Parent pid %s launched %d distinct discovery tools within %ds: %s. Latest: %s'
+               % (ppid, len(tools), RECON_WINDOW, ', '.join(tools), cmd),
+               severity='medium', pid=ppid, exe=parent_exe,
+               context={'tools': tools, 'latest_cmdline': cmd})
 
 
 def _on_file(event, params, now):
-    exe = _lower(event.get('exe'))
-    if exe in FILE_IGNORE:
-        return
+    exe, pid = _lower(event.get('exe')), event.get('pid')
     path = str(params.get('file_path') or '')
-    if not path:
+    if exe in FILE_IGNORE or not path:
         return
-    folder = path.rsplit('\\', 1)[0].lower()
-    key = (event.get('pid'), exe)
-    dq = _files[key]
-    dq.append((now, folder))
-    _prune(dq, FILE_WINDOW, now)
+    key = (pid, exe)
+    dq = _slide(_files, key, path.rsplit('\\', 1)[0].lower(), FILE_WINDOW, now)
     dirs = {d for _, d in dq}
     if len(dq) >= FILE_OPS and len(dirs) >= FILE_DIRS:
         _alert('file_burst', key, 'Mass file rename/delete (ransomware-like)',
                '%s (pid %s) renamed/deleted %d files across %d folders within %ds. '
                'Latest: %s. cmdline: %s'
-               % (exe, event.get('pid'), len(dq), len(dirs), FILE_WINDOW, path,
-                  event.get('cmdline')),
-               severity='critical', pid=event.get('pid'), exe=exe,
+               % (exe, pid, len(dq), len(dirs), FILE_WINDOW, path, event.get('cmdline')),
+               severity='critical', pid=pid, exe=exe,
                context={'folders': sorted(dirs)[:50], 'latest': path,
                         'cmdline': event.get('cmdline')})
 
@@ -656,23 +558,19 @@ def on_init():
         _enforce = True
     elif 'dry-run' in args or 'dryrun' in args:
         _enforce = False
-    set_filter("evt.name in ('Connect', 'Accept', 'Send', 'QueryDns', "
-               "'CreateProcess', 'RenameFile', 'DeleteFile')")
+    names = ', '.join("'%s'" % n for n in _HANDLERS)
+    set_filter('evt.name in (%s)' % names)
     interval(10)
-    print('[CCDC-HUNT] filament loaded; watching Connect/Accept/Send/QueryDns/'
-          'CreateProcess/RenameFile/DeleteFile events', flush=True)
-    if _enforce:
-        print('[CCDC-HUNT] response mode: ENFORCE (suspend/kill/quarantine are live)', flush=True)
-    else:
-        print('[CCDC-HUNT] response mode: dry-run (evidence only; add ",enforce" to act)',
-              flush=True)
+    print('[CCDC-HUNT] filament loaded; watching %s events' % '/'.join(_HANDLERS), flush=True)
+    print('[CCDC-HUNT] response mode: ' + (
+        'ENFORCE (suspend/kill/quarantine are live)' if _enforce
+        else 'dry-run (evidence only; add ",enforce" to act)'), flush=True)
     if not os.path.isfile(RESPOND_SCRIPT):
-        print('[CCDC-HUNT] WARNING: %s not found; evidence collection is off' % RESPOND_SCRIPT,
-              flush=True)
+        print('[CCDC-HUNT] WARNING: %s not found; evidence collection is off'
+              % RESPOND_SCRIPT, flush=True)
     if ctypes is None:
-        print('[CCDC-HUNT] note: ctypes could not be loaded from the Fibratus Python folder; '
-              'suspend/kill will go through the PowerShell helper (a second or two slower)',
-              flush=True)
+        print('[CCDC-HUNT] WARNING: ctypes did not load from the Fibratus Python folder; '
+              'alerts and evidence work, suspend/kill/quarantine are skipped', flush=True)
 
 
 def on_next_event(event):
@@ -681,7 +579,7 @@ def on_next_event(event):
         return
     now = _now()
     handler(event, event.get('params') or {}, now)
-    if _pending_kills and now - _last_pending_check[0] >= 1.0:
+    if _pending_kills and now - _last_pending_check >= 1.0:
         _process_pending_kills(now)
 
 
@@ -689,16 +587,14 @@ def on_interval():
     now = _now()
     if _pending_kills:
         _process_pending_kills(now)
-    for store, window in ((_dns, DNS_WINDOW), (_auth, AUTH_WINDOW),
-                          (_fanout, FANOUT_WINDOW), (_recon, RECON_WINDOW),
-                          (_files, FILE_WINDOW), (_exfil, EXFIL_WINDOW)):
-        for key in list(store.keys()):
-            _prune(store[key], window, now)
-            if not store[key]:
+    for store, window in _WINDOWS:
+        for key in list(store):
+            dq = store[key]
+            while dq and now - dq[0][0] > window:
+                dq.popleft()
+            if not dq:
                 del store[key]
-    for key in list(_beacons.keys()):
-        if now - _beacons[key][-1] > BEACON_MAX_INTERVAL * 2:
-            del _beacons[key]
-    for key in list(_last_alert.keys()):
-        if now - _last_alert[key] > ALERT_COOLDOWN:
-            del _last_alert[key]
+    for key in [k for k, t in _beacons.items() if now - t[-1] > BEACON_MAX_INTERVAL * 2]:
+        del _beacons[key]
+    for key in [k for k, t in _last_alert.items() if now - t > ALERT_COOLDOWN]:
+        del _last_alert[key]

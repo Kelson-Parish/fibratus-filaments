@@ -26,71 +26,31 @@
 
   Run by hand to unfreeze a process the filament suspended:
     .\ccdc_hunt_respond.ps1 -Resume -ProcessId 1234
-
-  -Suspend and -Kill are used by the filament itself when the Fibratus Python cannot
-  load ctypes; -Kill checks the process name against -ExpectName before acting.
 #>
 param(
     [string]$CaseDir,
     [switch]$Resume,
-    [switch]$Suspend,
-    [switch]$Kill,
-    [int]$ProcessId,
-    [string]$ExpectName
+    [int]$ProcessId
 )
 
 $ErrorActionPreference = 'Continue'
 
-Add-Type -Namespace CcdcHunt -Name Native -ErrorAction SilentlyContinue -MemberDefinition @'
+if ($Resume) {
+    # Unfreeze a process the filament suspended (NtResumeProcess undoes NtSuspendProcess).
+    Add-Type -Namespace CcdcHunt -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)]
 public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
 [DllImport("kernel32.dll")]
 public static extern bool CloseHandle(IntPtr handle);
-[DllImport("kernel32.dll", SetLastError = true)]
-public static extern bool TerminateProcess(IntPtr handle, uint exitCode);
 [DllImport("ntdll.dll")]
 public static extern int NtResumeProcess(IntPtr handle);
-[DllImport("ntdll.dll")]
-public static extern int NtSuspendProcess(IntPtr handle);
 '@
-
-function Resume-CcdcProcess([int]$Id) {
-    $h = [CcdcHunt.Native]::OpenProcess(0x0800, $false, $Id)
-    if ($h -eq [IntPtr]::Zero) { return $false }
-    try { return ([CcdcHunt.Native]::NtResumeProcess($h) -eq 0) } finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
-}
-
-if ($Resume) {
-    if (Resume-CcdcProcess $ProcessId) { Write-Host "Resumed pid $ProcessId" } else { Write-Host "Could not resume pid $ProcessId" }
-    return
-}
-
-if ($Suspend) {
+    $ok = $false
     $h = [CcdcHunt.Native]::OpenProcess(0x0800, $false, $ProcessId)
     if ($h -ne [IntPtr]::Zero) {
-        try { [CcdcHunt.Native]::NtSuspendProcess($h) | Out-Null } finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
+        try { $ok = [CcdcHunt.Native]::NtResumeProcess($h) -eq 0 } finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
     }
-    return
-}
-
-if ($Kill) {
-    $result = 'kill failed'
-    $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if (-not $proc) {
-        $result = 'already exited'
-    } elseif ($ExpectName -and ("$($proc.ProcessName).exe" -ne $ExpectName) -and ($proc.ProcessName -ne $ExpectName)) {
-        $result = "not killed: pid now belongs to $($proc.ProcessName).exe"
-    } else {
-        $h = [CcdcHunt.Native]::OpenProcess(0x0001, $false, $ProcessId)
-        if ($h -ne [IntPtr]::Zero) {
-            try { if ([CcdcHunt.Native]::TerminateProcess($h, 0xCCDC)) { $result = 'killed' } }
-            finally { [CcdcHunt.Native]::CloseHandle($h) | Out-Null }
-        }
-    }
-    if ($CaseDir -and (Test-Path $CaseDir)) {
-        Add-Content -Path (Join-Path $CaseDir 'response.txt') -Encoding utf8 `
-            -Value ("{0}  {1} (pid {2}): {3} [helper]" -f (Get-Date -Format 'HH:mm:ss'), $ExpectName, $ProcessId, $result)
-    }
+    Write-Host $(if ($ok) { "Resumed pid $ProcessId" } else { "Could not resume pid $ProcessId" })
     return
 }
 
@@ -104,13 +64,6 @@ $planned = @($alert.planned)
 $targetPid = $null
 if ($null -ne $alert.pid -and "$($alert.pid)" -match '^\d+$') { $targetPid = [int]$alert.pid }
 $image = $alert.image
-if ($targetPid -and -not ($image -and [IO.Path]::IsPathRooted($image))) {
-    # The filament only had the program name (no ctypes); look up the full path.
-    try {
-        $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction Stop
-        if ($cim.ExecutablePath) { $image = $cim.ExecutablePath }
-    } catch { }
-}
 $ccdcDir = if ($alert.ccdc_dir) { $alert.ccdc_dir } else { 'C:\ccdc\ccdc_hunt' }
 
 $summary = New-Object System.Collections.Generic.List[string]
@@ -395,7 +348,7 @@ if ($planned -contains 'quarantine') {
                     'service' {
                         Stop-Service -Name $p.Name -Force -ErrorAction SilentlyContinue
                         Set-Service -Name $p.Name -StartupType Disabled -ErrorAction Stop
-                        $mode = switch ($p.StartMode) { 'Auto' { 'Automatic' } 'Manual' { 'Manual' } default { 'Manual' } }
+                        $mode = if ($p.StartMode -eq 'Auto') { 'Automatic' } else { 'Manual' }
                         $undo.Add("Set-Service -Name '$($p.Name)' -StartupType $mode")
                         Add-Line "DISABLED service $($p.Name)"
                     }

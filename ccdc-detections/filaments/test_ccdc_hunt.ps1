@@ -12,9 +12,10 @@
       using the VM's own IP address and 127.0.0.x
 
   The three network tests that need a "remote" address (beacon, auth, exfil)
-  use this VM's own LAN IP. If you added that subnet to TEAM_SUBNETS in
-  ccdc_hunt.py, those tests won't fire. Use the default TEAM_SUBNETS while
-  testing.
+  default to this VM's own LAN IP, but Windows keeps that traffic inside the
+  box and the filament usually does not see it. For a real test pass
+  -TargetIP <another machine>; auth then prints a command to run on that
+  machine. Addresses in TEAM_SUBNETS are never treated as remote.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1
