@@ -1,80 +1,73 @@
 # BYU CCDC – Fibratus detections
 
-Custom Fibratus detections for the 28 attacker behaviors in [rules.md](rules.md).
+Fibratus detections for the 28 attacker behaviors in [rules.md](rules.md): 59 rules for the Fibratus service, and the `ccdc_hunt` filament for what rules can't count (beaconing, bursts, volumes). These are being added to BYU-CCDC's `WindowsHardening` module as three cmdlets.
 
 ```
-rules/                 59 detection rules (YAML), loaded by the Fibratus service (the EDR)
-rules/macros/          ccdc_macros.yml: shared lists and macros used by the rules
-filaments/ccdc_hunt.py Python filament for the counting, rate and periodicity detections rules can't express
-filaments/ccdc_hunt_respond.ps1  evidence + response helper the filament launches for each alert
-filaments/test_ccdc_hunt.ps1  harmless activity that should trip every filament detector
-../install.ps1         one-shot installer at the repo root (downloads this repo and installs into Fibratus)
-module/Public/TH-IR/   Install-Fibratus, Start-FibratusHunt, Get-FibratusCase for BYU-CCDC's WindowsHardening module
-../load-test-module.ps1 loads WindowsHardening with those cmdlets applied, for testing before the PR
+rules/                      59 rules (ccdc_*.yml) and rules/macros/ccdc_macros.yml
+filaments/ccdc_hunt.py      the filament: rate, volume and periodicity detectors + response
+filaments/ccdc_hunt_respond.ps1   evidence/response helper the filament runs for each alert
+filaments/test_ccdc_hunt.ps1      harmless activity that trips every detector (Start-FibratusHunt -SelfTest)
+module/Public/TH-IR/        Install-Fibratus, Start-FibratusHunt, Get-FibratusCase
+../load-test-module.ps1     loads WindowsHardening with these cmdlets, for testing before the PR
 ```
 
-## WindowsHardening module (testing)
-
-The plan is to add these to BYU-CCDC's `WindowsHardening` module (public-ccdc-resources) by pull request once tested. They replace the old `Dev/Install-Fibratus.ps1`, which streamed raw events to Splunk/NXLog with the rule engine off and wrote a config the current Fibratus rejects.
+## Use
 
 | Cmdlet | What it does |
 |---|---|
-| `Install-Fibratus [-SkipRules]` | Installs or upgrades to the latest full Fibratus MSI (SHA256 + signature checked), installs the 59 rules + macros (validated; rolled back if they fail), the filament and its helper, removes the old event-stream task, and leaves the service (rules) running. Alerts go to the Application event log. |
-| `Start-FibratusHunt [-Respond] [-SelfTest] [-TargetIP ip]` | Pauses the service, runs the filament in the window until you press Q, then turns the service back on. `-Respond` enforces suspend/kill/quarantine. `-SelfTest` (off unless given) also opens a window of harmless test activity, to check it works. |
-| `Get-FibratusCase [-Latest] [-Name text]` | Lists evidence folders newest first, or prints one case's summary and kill results. |
+| `Install-Fibratus` | Installs or upgrades to the latest Fibratus (download checked against its SHA256 and signature), installs the rules, macros, filament and helper, and leaves the service running with the rules on. If the rules fail `fibratus rules validate` they are removed and the step reports a failure. `-SkipRules` leaves them out. |
+| `Start-FibratusHunt` | Pauses the service, runs the filament in this window until you press **Q**, then turns the service back on. Dry-run unless you add `-Respond`. `-SelfTest` also opens a window of harmless test activity; it never runs otherwise. |
+| `Get-FibratusCase` | Lists the filament's evidence folders, newest first. `-Latest` or `-Name <text>` prints one case. |
 
-To try it on a test VM (Administrator PowerShell; this replaces the installed WindowsHardening module until you run the official `loader.ps1` again):
+Rule alerts go to the Application event log (source `Fibratus`).
+
+**Test on a VM** (Administrator PowerShell). The loader replaces the installed WindowsHardening module until you run BYU-CCDC's `loader.ps1` again:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
 Install-Fibratus
-Start-FibratusHunt -Respond -SelfTest   # once, to check enforce mode works (the test process should be killed)
+Start-FibratusHunt -Respond -SelfTest    # PASS = the test process was killed; press Q when done
 Get-FibratusCase -Latest
 ```
 
-During competition hunt without `-SelfTest`: `Start-FibratusHunt -Respond` (or plain `Start-FibratusHunt` for dry-run).
+**In competition:** `Install-Fibratus` on each box, then `Start-FibratusHunt -Respond` for a hunting window.
 
-`load-test-module.ps1 -OutPath <public-ccdc-resources>\windows` writes the patched module folder instead of installing it, ready for the PR.
+For the PR, `load-test-module.ps1 -OutPath <public-ccdc-resources>\windows` writes the patched module folder instead of installing it. The PR also has to rebuild `WindowsHardening.zip`.
 
-## Quick install
+## Before the competition
 
-From an **Administrator** PowerShell on a box with the **full** Fibratus 3.x MSI installed (the slim MSI has no filament support):
+1. **Set your subnets** in `rules/macros/ccdc_macros.yml` (`ccdc_remote_dip`) and `filaments/ccdc_hunt.py` (`TEAM_SUBNETS`). Until then, traffic between your own boxes counts as remote and the network detections get noisy.
+2. **Hunt in dry-run on a normal box.** Anything it says it *would* kill that is legitimate goes in that detector's ignore list or in `PROTECTED_PROCESSES` in `ccdc_hunt.py`.
+3. **If you edit a rule,** run `fibratus rules validate`: one rule that fails to compile stops the whole engine.
+4. Work through the [lab checks](#lab-checks-before-game-day).
 
-```powershell
-# install the filament only
-irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1 | iex
+## How it fits together
 
-# install, then run the filament and the self-test (the service stays off until you press Q in that window)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
+* **Rules** run continuously in the Fibratus service. Almost all coverage is here. Fibratus loads `<Fibratus>\Rules\*` and `Rules\Macros\*` (not subfolders) and the CCDC rules depend on the stock macros, so keep the stock files in place. Leave call-stack enrichment on (the default); `ccdc_07_registry_hive_saved_to_disk` needs it.
+* **The filament** covers anything shaped like "N events in X seconds" or "a regular interval", which the rule language can't express.
+* **Only one can run at a time:** the filament uses the same kernel trace sessions as the service. `Start-FibratusHunt` stops the service while it hunts and starts it again when you press Q.
 
-# also install the 59 rules + macros and validate them
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -WithRules
-```
+## Filament response
 
-`-Run` runs the filament without the test. Add `-Respond` to `-Run` to hunt with automatic response, or to `-Test` to check that response works (see [Filament response](#filament-response)). `-Source C:\path\to\repo` installs from a local copy instead of downloading. The repo has to be public for the download to work.
+Every filament alert gets an evidence folder, `C:\ccdc\ccdc_hunt\cases\<time>_<detector>_<pid or IP>\`, and every action is logged to `C:\ccdc\ccdc_hunt\actions.jsonl`. Read a case with `Get-FibratusCase`. The folder holds `summary.txt` (read first), `process.json`, `network.txt`, `modules.txt`, `binary.txt` + `binary.zip`, `persistence.txt` (services, tasks, Run keys, WMI consumers that start the program), `logons.txt` for auth bursts, and `undo.ps1`, which reverses every change made for that case.
 
-## Rules vs. filaments
+Actions happen only with `-Respond`; otherwise each case notes what *would* have been done. Nothing ever blocks an IP.
 
-* **Rules** (`rules/*.yml`) are what the Fibratus service evaluates continuously. They alert and can `kill` / `isolate`. This is the EDR, and almost all coverage lives here.
-* **Filaments** (`filaments/*.py`) are Python scripts run with `fibratus run -f <name>`. The rule language has no counters or aggregation, so anything shaped like "N events in X seconds" or "regular interval" (beaconing, spraying bursts, DNS volume, mass renames, exfil volume) is in `ccdc_hunt.py`.
+| Detector | With `-Respond` (`RESPONSES` in `ccdc_hunt.py`) |
+|---|---|
+| file_burst, exfil, beacon, dns_volume | suspend at once, collect evidence, kill (exit code `0xCCDC`), quarantine |
+| fanout, recon_burst, auth_burst | evidence only |
 
-> **Warning:** `fibratus run -f ccdc_hunt` starts its own kernel trace sessions with the **same names** the service uses. Starting it stops the service's sessions, and the rule engine stays blind until you restart the service. Use the filament as a **hunting window** on a box: stop the service, run the filament for a while, then restart the service.
+* **Quarantine** zips the program into `C:\ccdc\ccdc_hunt\quarantine\`, deletes it, and disables any service, scheduled task or Run key that starts it. Programs under Windows or Program Files are killed but never quarantined.
+* **Disable account** is off until you list detectors in `DISABLE_USER`. Fill in `PROTECTED_ACCOUNTS` with every team and scoring account first. SYSTEM, service accounts and the built-in Administrator are always skipped.
+* **Safety:** the PID is re-checked to still be the same program before anything is done to it, and nothing in `PROTECTED_PROCESSES` is touched. That covers system processes, Fibratus itself and scored services such as `w3wp.exe`, `sqlservr.exe` and `dns.exe`.
+* **Resume a suspended process:** `C:\ProgramData\ccdc-fibratus\ccdc_hunt_respond.ps1 -Resume -ProcessId <pid>`.
 
-## Setup (do this before the competition)
+**Tuning:** thresholds are constants at the top of `ccdc_hunt.py` (`BEACON_*`, `DNS_*`, `AUTH_*`, `FANOUT_*`, `RECON_*`, `FILE_*`, `EXFIL_*`) next to each detector's ignore list. Each detector alerts at most once per `ALERT_COOLDOWN` (15 min) for the same process or source.
 
-`Install-Fibratus` in the WindowsHardening module (see [below](#windowshardening-module-testing)) does steps 1, 2, 4 and 5 for you.
+## Rule actions
 
-1. **The latest Fibratus 3.x, full MSI** is required (rules use `evt.*`, `module.*`, `dll.*` field names; the slim MSI cannot run filaments).
-2. Copy `rules\ccdc_*.yml` to `C:\Program Files\Fibratus\Rules\`, `rules\macros\ccdc_macros.yml` to `C:\Program Files\Fibratus\Rules\Macros\`, and `filaments\ccdc_hunt.py` to `C:\Program Files\Fibratus\Filaments\`. The service loads `Rules\*` and `Rules\Macros\*` by default (not subfolders), so `fibratus.yml` needs no changes.
-3. **Edit your subnets** in two places:
-   * `rules/macros/ccdc_macros.yml`: add the team's internal CIDRs to `ccdc_remote_dip`.
-   * `filaments/ccdc_hunt.py`: add the same CIDRs to `TEAM_SUBNETS`.
-
-   Until you do this, the "outbound connection" rules treat traffic between your own boxes as remote and get noisy.
-4. Keep the **stock** rules and macros in `Rules\` and `Rules\Macros\`: the CCDC rules use stock macros such as `spawn_process` and `open_file`.
-5. Run `fibratus rules validate`. **One rule that fails to compile stops the whole engine from loading**, so always validate after editing.
-6. Restart the service (`Restart-Service fibratus`). Alerts go to the Windows Event Log by default (configure Slack/email in `alertsenders`).
-7. Keep call-stack enrichment on (the default). `ccdc_07_registry_hive_saved_to_disk` depends on it.
+No rule ships with an `action`, so rules only alert. The lowest-noise candidates to add `action: [{name: kill}]` to are `ccdc_21_renamed_windows_utility`, `ccdc_22_lsass_access_by_untrusted_or_script_process`, `ccdc_23_system_process_spawned_by_service_account`, `ccdc_25_recovery_inhibition_commandline`, `ccdc_18_service_control_manager_spawned_suspicious_process`, `ccdc_09_remote_thread_created_by_suspicious_process` and `ccdc_27_web_server_spawned_shell_or_recon` (test that one first so it can't kill a scored service). Don't use `isolate`: it cuts the host off the network, which counts as blocking and takes scored services down.
 
 ## Coverage
 
@@ -117,53 +110,6 @@ All rule files are prefixed `ccdc_`. Every rule carries `tags` and a `notes:` fi
 
 Fibratus sees kernel ETW (process, thread, image, file, registry, network, DNS client, memory). It does **not** see Windows Security log, Directory Service, CA or WMI-Activity events. For behaviors 1–4, 13 and 16, forward these from the DCs to whatever SIEM/log box you have: **4624, 4625, 4648, 4662, 4768, 4769, 4771, 4776, 4886, 4887**.
 
-## Turning on automatic response
-
-No rule ships with an `action`, so nothing gets killed until you decide. These are the lowest-noise candidates for `kill`:
-
-```yaml
-action:
-  - name: kill
-```
-
-* `ccdc_21_renamed_windows_utility`
-* `ccdc_22_lsass_access_by_untrusted_or_script_process`
-* `ccdc_23_system_process_spawned_by_service_account`
-* `ccdc_25_recovery_inhibition_commandline`
-* `ccdc_18_service_control_manager_spawned_suspicious_process`
-* `ccdc_09_remote_thread_created_by_suspicious_process`
-* `ccdc_27_web_server_spawned_shell_or_recon` (test first so you don't kill a scored service)
-
-Don't use the `isolate` action: it cuts the host off the network, which counts as blocking and takes scored services down.
-
-## Filament response
-
-Every filament alert gets an evidence folder, `C:\ccdc\ccdc_hunt\cases\<time>_<detector>_<pid>\`. Start with `summary.txt`. The folder also holds:
-
-* `process.json`: the process, its parent chain, its children and other processes of the same user
-* `network.txt`, `modules.txt`
-* `binary.txt` (SHA256, signature) and `binary.zip`
-* `persistence.txt`: services, scheduled tasks, Run keys and WMI consumers that start the binary
-* for auth bursts, `logons.txt`: successful and failed logons from the attacking IP, with the accounts that got in flagged
-* `undo.ps1`: reverses every change made for that case
-
-Every action is also appended to `C:\ccdc\ccdc_hunt\actions.jsonl`.
-
-Actions run only in **enforce** mode (`fibratus run -f "ccdc_hunt,enforce"`, or the installer's `-Run -Respond`). Otherwise the filament prints `dry-run: would ...`. Nothing ever blocks an IP.
-
-| Detector | Enforce-mode default (`RESPONSES` in `ccdc_hunt.py`) |
-|---|---|
-| file_burst, exfil, beacon, dns_volume | **suspend** immediately, collect evidence, **kill** (exit code `0xCCDC`), **quarantine** |
-| fanout, recon_burst, auth_burst | evidence only |
-
-* **Suspend** freezes the process at once. It stays in memory while evidence is collected, and the kill follows within 20 seconds.
-* **Quarantine** zips the program into `C:\ccdc\ccdc_hunt\quarantine\`, deletes the original, and disables any service, scheduled task or Run key that launches it. It is skipped for programs under Windows or Program Files, so `powershell.exe` is killed but never quarantined.
-* **Disable account** disables the account the process ran as. It is off until you list detectors in `DISABLE_USER`. Fill in `PROTECTED_ACCOUNTS` with every team and scoring account first. SYSTEM, service accounts and the built-in RID-500 Administrator are always skipped.
-* **Safety:** a process is only touched after its PID is re-checked to still be the same program. Anything in `PROTECTED_PROCESSES` is never touched, including system processes, Fibratus itself and scored services like `w3wp.exe`, `sqlservr.exe` and `dns.exe`.
-* **Undo a suspend-only action:** `C:\ProgramData\ccdc-fibratus\ccdc_hunt_respond.ps1 -Resume -ProcessId <pid>`.
-
-Run dry-run on a normal box first. Anything that would have been killed by mistake goes in the detector's ignore list or in `PROTECTED_PROCESSES`. To prove enforce mode works, run the installer with `-Test -Respond`. It starts a throwaway PowerShell that mass-renames files, and passes if the filament kills it with exit code `0xCCDC`.
-
 ## Lab checks before game day
 
 These assumptions could not be tested without a live sensor:
@@ -173,7 +119,3 @@ These assumptions could not be tested without a live sensor:
 3. **Registry paths**: rules use `*ControlSet*` so both `CurrentControlSet` and `ControlSet001` match. Spot-check one service change.
 4. **Filament `Accept` direction**: the `auth_burst` detector handles either local/remote orientation of `sip`/`dip`. Run an RDP brute force in the lab and confirm one alert per source.
 5. Run Atomic Red Team or the red-team tools named in each rule's description against a test VM. Confirm each rule fires and note anything noisy.
-
-## Tuning the filament
-
-Thresholds are constants at the top of `ccdc_hunt.py` (`BEACON_*`, `DNS_*`, `AUTH_*`, `FANOUT_*`, `RECON_*`, `FILE_*`, `EXFIL_*`, plus per-detector ignore lists). Each detector/key pair alerts at most once per `ALERT_COOLDOWN` (15 min).

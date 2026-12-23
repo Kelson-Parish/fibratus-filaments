@@ -11,18 +11,17 @@ Detectors (behavior numbers refer to rules.md):
   file_burst  25  one process renaming/deleting many files across many folders
   exfil       28  one process sending a large volume of bytes to remote hosts
 
-IMPORTANT: `fibratus run -f ccdc_hunt` starts its own kernel trace sessions,
-which share names with the Fibratus service's sessions. Starting it STOPS the
-service's sessions and blinds the rule engine until the service is restarted.
-Run it on a box where the service is stopped, for a hunting window, then
-restart the service (see README).
+The filament and the Fibratus service share kernel trace sessions, so only one
+can run at a time. Start-FibratusHunt (WindowsHardening module) stops the
+service, runs this filament until you press Q, and starts the service again.
 
 Response: every alert writes an evidence folder under C:/ccdc/ccdc_hunt/cases.
 Process actions (suspend, kill, quarantine, disable account) only happen in
 enforce mode; otherwise the filament says what it WOULD have done (dry-run).
 No IP blocking is done anywhere. See RESPONSES below.
 
-Usage:  fibratus run -f ccdc_hunt              (detect + evidence, dry-run)
+Usage:  Start-FibratusHunt [-Respond]          (or by hand, with the service stopped:)
+        fibratus run -f ccdc_hunt              (detect + evidence, dry-run)
         fibratus run -f "ccdc_hunt,enforce"    (detect + evidence + response)
 Alerts go to every alert sender enabled in fibratus.yml (Eventlog by default).
 """

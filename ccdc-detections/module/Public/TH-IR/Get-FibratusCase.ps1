@@ -78,15 +78,21 @@ function Get-FibratusCase {
     foreach ($folder in @($folders | Select-Object -First $Last)) {
         $alert = $null
         try { $alert = Get-Content -LiteralPath (Join-Path $folder.FullName 'alert.json') -Raw | ConvertFrom-Json } catch { }
-        $result = if ($alert) { @(@($alert.done) + @($alert.notes) | Where-Object { $_ }) -join '; ' } else { '' }
+
+        # what the filament did or would do, then the kill results (minus their time stamp)
+        $results = @($alert.done) + @($alert.notes)
         $response = Join-Path $folder.FullName 'response.txt'
-        if (Test-Path -LiteralPath $response) { $result = (@($result) + @(Get-Content -LiteralPath $response | ForEach-Object { ($_ -split '\s+', 2)[1] }) | Where-Object { $_ }) -join '; ' }
+        if (Test-Path -LiteralPath $response) {
+            $results += Get-Content -LiteralPath $response | ForEach-Object { ($_ -split '\s+', 2)[1] }
+        }
+        $results = @($results | Where-Object { $_ })
+
         # Name is <time>_<detector>_<pid or IP>, so it comes first and carries both
         [pscustomobject]@{
             Name   = $folder.Name
-            Target = if ($alert -and $alert.pid) { "$($alert.exe) ($($alert.pid))" } elseif ($alert) { $alert.remote } else { '' }
-            Mode   = if ($alert -and $alert.enforce) { 'enforce' } elseif ($alert) { 'dry-run' } else { '' }
-            Result = if ($result) { $result } else { 'evidence only' }
+            Target = if ($alert.pid) { "$($alert.exe) ($($alert.pid))" } else { $alert.remote }
+            Mode   = if (-not $alert) { '' } elseif ($alert.enforce) { 'enforce' } else { 'dry-run' }
+            Result = if ($results) { $results -join '; ' } else { 'evidence only' }
         }
     }
 }

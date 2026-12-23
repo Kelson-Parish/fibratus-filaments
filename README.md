@@ -197,21 +197,11 @@ Use a clean member server and a domain controller.
 
 ## CCDC detection rules and the ccdc_hunt filament
 
-[`ccdc-detections/`](ccdc-detections/README.md) has 59 Fibratus detection rules for the service, plus the
-`ccdc_hunt` filament and a script that tests it. To install them, run this from an Administrator PowerShell:
-
-```powershell
-# installs ccdc_hunt, then runs it alongside the self-test (the service stays off until you press Q in that window)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/install.ps1))) -Test
-```
-
-Add `-WithRules` to also install the rules. Add `-Run -Respond` to hunt with automatic response: suspend, kill and quarantine, plus an evidence folder per alert in `C:\ccdc\ccdc_hunt\cases`. See [ccdc-detections/README.md](ccdc-detections/README.md).
-
-**Testing for the WindowsHardening module:** `Install-Fibratus`, `Start-FibratusHunt` and `Get-FibratusCase` are being prepared as a pull request to BYU-CCDC's WindowsHardening module. To try them on a test VM, run `load-test-module.ps1` from an Administrator PowerShell:
+[`ccdc-detections/`](ccdc-detections/README.md) has 59 Fibratus detection rules and the `ccdc_hunt` filament, with three cmdlets for BYU-CCDC's WindowsHardening module: `Install-Fibratus` (latest Fibratus + rules + filament, service left running), `Start-FibratusHunt [-Respond] [-SelfTest]` (pauses the rules for a filament hunt with optional suspend/kill/quarantine) and `Get-FibratusCase` (reads the evidence folders). To try them on a test VM, from an Administrator PowerShell:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Kelson-Parish/fibratus-filaments/main/load-test-module.ps1)))
 Install-Fibratus
 ```
 
-See [the module section](ccdc-detections/README.md#windowshardening-module-testing).
+See [ccdc-detections/README.md](ccdc-detections/README.md).

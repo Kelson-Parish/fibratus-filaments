@@ -61,10 +61,9 @@ if (-not $CaseDir -or -not (Test-Path (Join-Path $CaseDir 'alert.json'))) {
 $alert = Get-Content (Join-Path $CaseDir 'alert.json') -Raw | ConvertFrom-Json
 $enforce = [bool]$alert.enforce
 $planned = @($alert.planned)
-$targetPid = $null
-if ($null -ne $alert.pid -and "$($alert.pid)" -match '^\d+$') { $targetPid = [int]$alert.pid }
+$targetPid = $alert.pid -as [int]          # $null for auth bursts (remote attacker, no local process)
 $image = $alert.image
-$ccdcDir = if ($alert.ccdc_dir) { $alert.ccdc_dir } else { 'C:\ccdc\ccdc_hunt' }
+$ccdcDir = $alert.ccdc_dir
 
 $summary = [System.Collections.Generic.List[string]]::new()
 $undo = [System.Collections.Generic.List[string]]::new()

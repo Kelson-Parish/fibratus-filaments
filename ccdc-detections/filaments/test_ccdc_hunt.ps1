@@ -3,8 +3,9 @@
   Generates harmless activity that should trip each ccdc_hunt filament detector.
 
 .DESCRIPTION
-  Run this in a second window while `fibratus run -f ccdc_hunt` is running.
-  Nothing malicious runs. Everything stays on this VM:
+  `Start-FibratusHunt -SelfTest` runs this in a second window for you. By hand,
+  run it while the filament is running (Start-FibratusHunt, or
+  `fibratus run -f ccdc_hunt`). Nothing malicious runs. Everything stays on this VM:
     - built-in discovery commands (whoami, ipconfig, ...)
     - files created, renamed and deleted under %TEMP%\ccdc_hunt_test
     - DNS lookups of random names under example.com (a reserved domain)
@@ -22,7 +23,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1 -Test dns
 .EXAMPLE
-  # with the filament running as `fibratus run -f "ccdc_hunt,enforce"`:
+  # with the filament in enforce mode (Start-FibratusHunt -Respond):
   powershell -ExecutionPolicy Bypass -File .\test_ccdc_hunt.ps1 -Test respond
 #>
 param(
@@ -211,7 +212,7 @@ while ((Get-Date) -lt `$end) {
     Write-Host "Started a throwaway powershell.exe (pid $($child.Id)) that renames files for up to 90s."
     if (-not $child.WaitForExit(75000)) {
         Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue
-        Write-Host 'FAIL: it was still running after 75s, so it was not killed. Is the filament running with ",enforce"?' -ForegroundColor Red
+        Write-Host 'FAIL: it was still running after 75s, so it was not killed. Was the hunt started with -Respond?' -ForegroundColor Red
     } elseif ($child.ExitCode -eq 0xCCDC) {
         Write-Host 'PASS: the filament suspended and killed it (exit code 0xCCDC).' -ForegroundColor Green
     } else {
