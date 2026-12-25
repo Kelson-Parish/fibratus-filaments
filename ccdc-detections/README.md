@@ -19,7 +19,7 @@ module/Public/TH-IR/        Install-Fibratus, Start-FibratusHunt, Get-FibratusCa
 | `Start-FibratusHunt` | Pauses the service, runs the filament in this window until you press **Q**, then turns the service back on. Dry-run (report only) unless you add `-Respond` (experimental). `-SelfTest` also opens a window of harmless test activity; it never runs otherwise. |
 | `Get-FibratusCase` | Lists the filament's evidence folders, newest first. `-Latest` or `-Name <text>` prints one case. |
 
-Rule alerts go to the Application event log (source `Fibratus`).
+**Alerts** from the rules and from hunts go to the Application event log (source `Fibratus`). The team's Splunk UF (`Install-Splunk`) and NXLog (`Install-NXLog`) already forward that log, so the alerts reach Splunk (`index=windows SourceName=Fibratus`) or Graylog (`SourceName:Fibratus`); `Install-Fibratus` reports which, and warns if the forwarder doesn't collect that log.
 
 **Test on a VM** (Administrator PowerShell):
 
