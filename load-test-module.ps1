@@ -6,10 +6,9 @@
     1. Downloads the current WindowsHardening.zip from BYU-CCDC/public-ccdc-resources.
     2. Gets this repo (Kelson-Parish/fibratus-filaments), or uses -Source.
     3. Applies the PR changes to the module:
-         - removes the old Dev/Install-Fibratus.ps1
-         - adds Public/TH-IR/Install-Fibratus.ps1, Start-FibratusHunt.ps1, Get-FibratusCase.ps1
-         - adds Data/Fibratus/ (ccdc_hunt.py, ccdc_hunt_respond.ps1, test_ccdc_hunt.ps1,
-           Rules/*.yml, Macros/ccdc_macros.yml)
+         - replaces Public/TH-IR/Install-Fibratus.ps1, adds Start-FibratusHunt.ps1 and
+           Get-FibratusCase.ps1
+         - adds Data/Fibratus/ccdc_hunt/ (ccdc_hunt.py, ccdc_hunt_respond.ps1, test_ccdc_hunt.ps1)
          - exports the new cmdlets in WindowsHardening.psd1
     4. Replaces the installed WindowsHardening module with the result and imports it.
        Run the normal BYU-CCDC loader.ps1 again to go back to the official module.
@@ -76,27 +75,22 @@ param(
             $f.FullName
         }
         $publicSrc = Split-Path (Split-Path (Find-RepoFile 'Install-Fibratus.ps1') -Parent) -Parent   # ...\module\Public
-        $macroFile = Find-RepoFile 'ccdc_macros.yml'
-        $rules = @(Get-ChildItem -LiteralPath (Split-Path (Split-Path $macroFile -Parent) -Parent) -Filter 'ccdc_*.yml' -File)
 
         # ---- apply the PR changes ----
-        Remove-Item -LiteralPath (Join-Path $module 'Dev\Install-Fibratus.ps1') -Force -ErrorAction SilentlyContinue
         Copy-Item -Path (Join-Path $publicSrc '*') -Destination (Join-Path $module 'Public') -Recurse -Force
-
-        $data = Join-Path $module 'Data\Fibratus'
-        New-Item -ItemType Directory -Path (Join-Path $data 'Rules'), (Join-Path $data 'Macros') -Force | Out-Null
+        $data = Join-Path $module 'Data\Fibratus\ccdc_hunt'
+        New-Item -ItemType Directory -Path $data -Force | Out-Null
         foreach ($f in 'ccdc_hunt.py', 'ccdc_hunt_respond.ps1', 'test_ccdc_hunt.ps1') { Copy-Item -LiteralPath (Find-RepoFile $f) -Destination $data -Force }
-        $rules | Copy-Item -Destination (Join-Path $data 'Rules') -Force
-        Copy-Item -LiteralPath $macroFile -Destination (Join-Path $data 'Macros') -Force
 
         $text = Get-Content -LiteralPath $manifest -Raw
-        $text = $text -replace "(?m)^\s*'Install-Fibratus'\s*\r?\n", ''
-        if ($text -notmatch "(?m)^(\s*)'Enable-AdvancedAuditing'\s*$") { throw "Could not find 'Enable-AdvancedAuditing' in WindowsHardening.psd1 to add the Fibratus cmdlets after." }
-        $indent = $Matches[1]
-        $text = $text -replace "(?m)^(\s*'Enable-AdvancedAuditing')\s*$", ("`$1`r`n${indent}'Install-Fibratus'`r`n${indent}'Start-FibratusHunt'`r`n${indent}'Get-FibratusCase'")
-        Set-Content -LiteralPath $manifest -Value $text.TrimEnd() -Encoding UTF8
+        if ($text -notmatch "(?m)^\s*'Start-FibratusHunt'\s*$") {
+            if ($text -notmatch "(?m)^(\s*)'Install-Fibratus'\s*$") { throw "Could not find 'Install-Fibratus' in WindowsHardening.psd1 to add the Fibratus cmdlets after." }
+            $indent = $Matches[1]
+            $text = $text -replace "(?m)^(\s*'Install-Fibratus')\s*$", ("`$1`r`n${indent}'Start-FibratusHunt'`r`n${indent}'Get-FibratusCase'")
+            Set-Content -LiteralPath $manifest -Value $text.TrimEnd() -Encoding UTF8
+        }
         Test-ModuleManifest -Path $manifest | Out-Null
-        Write-Host "Applied the Fibratus changes ($($rules.Count) rules)." -ForegroundColor Green
+        Write-Host 'Applied the Fibratus changes.' -ForegroundColor Green
 
         if ($OutPath) {
             New-Item -ItemType Directory -Path $OutPath -Force | Out-Null
